@@ -74,7 +74,7 @@
     // Senior Circuit Breaker — homeowners & renters, income-tested.
     if ((senior || nearSenior) && (lowerIncome || midIncome)) {
       hits.push("Senior Circuit Breaker property-tax credit (refundable — and often amendable up to 3 prior years)");
-      low += 700; high += 2820;
+      low += 700; high += 2890;
     }
 
     // Property-tax exemptions / deferral — owners, town by town.

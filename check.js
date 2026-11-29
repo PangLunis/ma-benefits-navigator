@@ -747,7 +747,9 @@ function packetCard(ps){
     <p class="pk-note">For low- and moderate-income seniors 60+ in ${tw.name}. Still to add by hand: household members and their income (Schedules C–E), and your signature. ${assessorLine}</p></div>`);
   if(open("snap") && Math.max(num(A.age)||0, A.marital==="married"?(num(A.spouseAge)||0):0)>=60) forms.push(`<div class="pk-form"><button type="button" class="btn prim pk-dl" data-form="snap">⬇ Food help (SNAP) application for seniors — pre-filled</button>
     <p class="pk-note">Name, address, phone and date of birth are printed in. Still to add by hand: the rest of the questions and your signature on page 1. Send page 1 even if you don't finish the rest — DTA accepts it with a name, address and signature, and your benefits can count from that date. Upload at DTAConnect.com, fax (617) 887-8765, or mail to DTA Document Processing Center, P.O. Box 4406, Taunton, MA 02780-0420. Help: Senior Assistance Office, (833) 712-8027.</p></div>`);
-  if(open("cb") && (A.housing==="own"||A.housing==="rent")) forms.push(`<div class="pk-form"><button type="button" class="btn prim pk-dl" data-form="cb">⬇ Circuit Breaker tax credit (Schedule CB, 2025) — pre-filled</button>
+  const cbProg=(ps||[]).find(x=>x.id==="cb");
+  if(open("cb") && (A.housing==="own"||A.housing==="rent") && cbProg && cbProg.prevOver) forms.push(`<div class="pk-form"><p class="pk-note"><b>Circuit Breaker (Schedule CB):</b> under the ${CB_YEAR} limits but over the ${CB_PREV.year} ones, so this is for the ${CB_YEAR} return (filed in ${CB_YEAR+1}). There's no pre-filled form for that year here yet: use the ${CB_YEAR} Schedule CB with that return. Free help: AARP Tax-Aide or the Council on Aging.</p></div>`);
+  else if(open("cb") && (A.housing==="own"||A.housing==="rent")) forms.push(`<div class="pk-form"><button type="button" class="btn prim pk-dl" data-form="cb">⬇ Circuit Breaker tax credit (Schedule CB, 2025) — pre-filled</button>
     <p class="pk-note">Printed in: name, address, ${A.housing==="own"?"homeowner, assessed value, Social Security and property tax":"renter, Social Security and rent"}. Still to add: Social Security number, lines 3, 5, 6 and 8 (they come from the tax return)${A.housing==="own"?", half of water and sewer bills (line 13)":", the landlord's name and address"}, and the math on the lines after that. File it <b>with the Massachusetts Form 1 tax return for 2025</b> — even if ${who(A)==="this person"?"they don't":who(A)+" doesn't"} normally file. Free help: AARP Tax-Aide or the Council on Aging. Missed years can be claimed up to 3 years back, each with that year's Schedule CB.</p></div>`);
   // MassHealth senior application: for 65+ who need MassHealth in-home care, or Health Safety Net above the
   // Medicare Savings income limit (the MSP application covers HSN below it).
@@ -1150,9 +1152,12 @@ function saveInput(q,v){
 
 /* ---------- Eligibility engine ---------- */
 // thresholds — each line: program year + source. REFRESH every fall (Oct: SNAP/HEAP; Jan: FPL/SSI/Part B/MassHealth; Dec: VA; CB TIR ~Nov)
-const CB_INC = {single:75000, hof:94000, joint:112000, none:75000}; // Circuit Breaker caps by filing status, tax year 2025 (DOR TIR 25-7)
-const CB_MAX = 2820;                            // Circuit Breaker max credit, TY2025
-const CB_ASSESS = 1298000;                      // Circuit Breaker assessed-value ceiling, TY2025
+const CB_INC = {single:77000, hof:96000, joint:115000, none:77000}; // Circuit Breaker caps by filing status, tax year 2026 (DOR TIR 26-6, Nov 17, 2026)
+const CB_MAX = 2890;                            // Circuit Breaker max credit, TY2026
+const CB_ASSESS = 1371000;                      // Circuit Breaker assessed-value ceiling, TY2026 (assessed as of Jan 1, 2026)
+const CB_YEAR = 2026;
+// Last year's limits (TIR 25-7), still needed by anyone filing a 2025 return late: someone between the two limits qualifies for 2026 only.
+const CB_PREV = {year:2025, inc:{single:75000, hof:94000, joint:112000, none:75000}, max:2820, assess:1298000};
 const LIHEAP = {1:53585, 2:70073};              // HEAP 60% SMI, FY2027 season (Nov 1 2026–Apr 30 2027) — mass.gov HEAP page
 const SNAP200 = {1:31920, 2:43284};             // 200% of 2026 FPL — MA SNAP gross test (broad-based categorical eligibility)
 const MSP_INC = {1:35916, 2:48696};             // 225% of 2026 FPL — MA Medicare Savings Program (SLMB/QI); NO asset test (mass.gov, 130 CMR 519.011)
@@ -1198,7 +1203,7 @@ function programs(){
   const disabled = A.disability==="yes";
 
   // 1. Senior Circuit Breaker
-  let cbEst = 0;
+  let cbEst = 0, cbPrevOver = false;
   (()=>{
     const cbAge = (A.marital==="married" && A.filing==="joint") ? olderAge : age;   // "You, or your spouse if married filing jointly, must be at least 65" (2025 Schedule CB)
     if(cbAge<65){ out.push(cb("no", A.marital==="married" ? "Requires age 65+ by December 31 (for a married couple filing jointly, one spouse being 65+ is enough)." : "Requires age 65+ by December 31.")); return; }
@@ -1213,6 +1218,11 @@ function programs(){
     const cinc = Math.max(0, inc - cbEx);
     if(cinc>cap){ out.push(cb("no",`Qualifying income ~${money(cinc)} (total income minus the $700 age-65${A.blind==="yes"?" and $2,200 blindness":""} exemption${cbEx>700?"s":""}) is over the $${cap.toLocaleString()} limit for this filing status.`)); return; }
     let status="maybe", why="";
+    // Over LAST year's limit but under this year's: say so, because the pre-filled form is still the 2025 Schedule CB.
+    const prevCap = (A.filing==="none" && A.marital==="married") ? CB_PREV.inc.joint : (CB_PREV.inc[A.filing] || CB_PREV.inc.single);
+    const prevIncOver = cinc>prevCap, prevAssessOver = owner && A.assessed && num(A.assessed)>CB_PREV.assess;
+    cbPrevOver = prevIncOver || !!prevAssessOver;
+    const prevNote = cbPrevOver ? ` These are the ${CB_YEAR} limits. For a ${CB_PREV.year} return the ${prevIncOver?`income limit was $${prevCap.toLocaleString()}`:`home value limit was $${CB_PREV.assess.toLocaleString()}`}, so this is for the ${CB_YEAR} return (filed in ${CB_YEAR+1}), not ${CB_PREV.year}.` : "";
     if(owner){
       const tax=num(A.propTax);
       const burden = tax > 0.10*cinc;
@@ -1228,7 +1238,7 @@ function programs(){
       if(!burden && A.rent!=null && A.rent!=="unknown" && A.subsidized!=="unsure"){ out.push(cb("no",`For renters the credit is 25% of rent (${money(0.25*rentYr)}) minus 10% of income (${money(0.10*cinc)}) — that works out to $0 here.`)); return; }
       if(A.alRes==="yes"){
         cbEst = 0;
-        out.push(cb("maybe",`In assisted living, only the RENT part of the monthly fee counts — and only if the residence pays property tax and there's a real landlord-tenant agreement (usually the bill lists rent separately). Use that rent amount: the credit is 25% of it minus 10% of income (${money(0.10*cinc)}). Residences that don't pay property tax (public housing, church-run homes) don't qualify.`));
+        out.push(cb("maybe",`In assisted living, only the RENT part of the monthly fee counts — and only if the residence pays property tax and there's a real landlord-tenant agreement (usually the bill lists rent separately). Use that rent amount: the credit is 25% of it minus 10% of income (${money(0.10*cinc)}). Residences that don't pay property tax (public housing, church-run homes) don't qualify.` + prevNote));
         return;
       }
       status = burden?(A.subsidized==="unsure"?"maybe":"likely"):"maybe";
@@ -1240,8 +1250,8 @@ function programs(){
     est = Math.max(0, Math.min(CB_MAX, Math.round(est)));
     if(status==="likely" && est<=0) status="maybe";
     cbEst = est;
-    out.push(cb(status, why + (A.filing==="none" && A.marital==="married" ? " A married couple would need to file a joint return to claim it." : "")));
-    function cb(s,w){const e=(typeof cbEst==="number"&&cbEst>0)?cbEst:0; return {id:"cb",name:"Senior Circuit Breaker Credit",status:s,val:s==="no"?0:e,valTxt:s==="no"?"—":(e>0?`~${money(e)}/yr (max ${money(CB_MAX)})`:`up to ${money(CB_MAX)}/yr`),why:w,
+    out.push(cb(status, why + (A.filing==="none" && A.marital==="married" ? " A married couple would need to file a joint return to claim it." : "") + prevNote));
+    function cb(s,w){const e=(typeof cbEst==="number"&&cbEst>0)?cbEst:0; return {id:"cb",name:"Senior Circuit Breaker Credit",status:s,prevOver:s!=="no"&&cbPrevOver,val:s==="no"?0:e,valTxt:s==="no"?"—":(e>0?`~${money(e)}/yr (max ${money(CB_MAX)})`:`up to ${money(CB_MAX)}/yr`),why:w,
       form:"Schedule CB (filed with the MA income tax return).",
       forml:"https://www.mass.gov/info-details/massachusetts-senior-circuit-breaker-tax-credit",
       docs:["Property tax bills + water/sewer bills (homeowners), or rent receipts/landlord statement","Last year's tax return / all income statements","Proof of age 65+ and MA principal residence"],
@@ -1503,7 +1513,7 @@ function programs(){
       why:"Lets a 65+ owner defer property tax, repaid (with interest up to 8%, or lower if the town sets it) when the home is sold or transferred; the total deferred plus interest is capped at 50% of your share of the home's value. The fallback when income is too high for the 41C exemption.",
       form:"State Tax Form 97 (town assessor) + a tax-deferral agreement.",forml:"https://www.mass.gov/info-details/ask-dls-property-tax-deferrals-for-qualifying-seniors",
       docs:["Proof of ownership & residency","Income statement","Note: it's a lien repaid later, not a giveaway"],
-      where:`${A.town||"Town"} Assessor. Income limit is $20,000 by default; towns may raise it up to the Circuit Breaker single limit ($75,000 for 2025) — ask what ${A.town||"your town"} adopted. Once the home is sold or the owner dies, interest rises to 16% until paid; a surviving spouse can keep deferring. Joint owners and any mortgage holder must agree in writing. Discuss with family since it reduces home equity over time.`});
+      where:`${A.town||"Town"} Assessor. Income limit is $20,000 by default; towns may raise it up to the Circuit Breaker single limit ($${CB_INC.single.toLocaleString()} for ${CB_YEAR}) — ask what ${A.town||"your town"} adopted. Once the home is sold or the owner dies, interest rises to 16% until paid; a surviving spouse can keep deferring. Joint owners and any mortgage holder must agree in writing. Discuss with family since it reduces home equity over time.`});
   }
 
   // 15. Senior property-tax Work-Off (owner 60+)
@@ -1848,7 +1858,7 @@ function programs(){
   // 31. For the family member who claims them as a dependent: MA Child and Family Tax Credit
   if(A.dependent==="yes" && age>=65){
     out.push({id:"cftc",name:"For the Family Member Who Claims Them: MA Child & Family Tax Credit",status:"likely",val:0,valTxt:"$440/yr (refundable, to the caregiver)",
-      why:"Whoever claims them as a dependent can get the Massachusetts Child and Family Tax Credit — $440 per dependent aged 65+, refundable. Trade-off: while they're claimed as a dependent, THEY can't get the Circuit Breaker (up to $2,820). If their property tax or rent is high, the Circuit Breaker may be worth more — compare both. On the federal return, the same family member may also get the $500 Credit for Other Dependents (it lowers tax owed but isn't refunded), and if they pay for care so they can work, the Child and Dependent Care Credit can apply when the parent can't care for themselves and lives with them more than half the year. If their job offers a Dependent Care FSA, it can pay for that same care (adult day care, for example) with pre-tax money — the limit rose from $5,000 to $7,500 for 2026 (IRS Publication 15-B).",
+      why:"Whoever claims them as a dependent can get the Massachusetts Child and Family Tax Credit — $440 per dependent aged 65+, refundable. Trade-off: while they're claimed as a dependent, THEY can't get the Circuit Breaker (up to "+money(CB_MAX)+"). If their property tax or rent is high, the Circuit Breaker may be worth more — compare both. On the federal return, the same family member may also get the $500 Credit for Other Dependents (it lowers tax owed but isn't refunded), and if they pay for care so they can work, the Child and Dependent Care Credit can apply when the parent can't care for themselves and lives with them more than half the year. If their job offers a Dependent Care FSA, it can pay for that same care (adult day care, for example) with pre-tax money — the limit rose from $5,000 to $7,500 for 2026 (IRS Publication 15-B).",
       form:"Claimed on the family member's MA Form 1 (and federal Form 1040).",forml:"https://www.mass.gov/info-details/massachusetts-child-and-family-tax-credit",
       docs:["The dependent's information on the family member's return"],
       where:"On the family member's own Massachusetts tax return."});
