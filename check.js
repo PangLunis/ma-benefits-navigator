@@ -1171,10 +1171,10 @@ const PARTB = 202.90;                           // 2026 standard Part B premium 
 const SSI_YEAR = (new Date() >= new Date(2027, 0, 1)) ? 2027 : 2026;
 const SSI_FBR = SSI_YEAR === 2027 ? {1:1029, 2:1544} : {1:994, 2:1491};
 const SSI_SSP = {1:1122.82, 2:1692.72};         // 2026 SSI + MA State Supplement, aged, living independently (SLA A): $994+$128.82; couple $846.36 x 2 (mass.gov CY2026 payment levels PDF)
-const VA_MAPR = {vet1:17441, vet2:22839, spouse:11699}; // VA basic pension MAPR (no Housebound/A&A), eff. 12/1/2025 (va.gov pension + survivors pension rates)
+const VA_MAPR = {vet1:18069, vet2:23662, spouse:12121}; // VA basic pension MAPR (no Housebound/A&A), eff. 12/1/2026 (va.gov pension + survivors pension rates)
 const EAEDC_INC = {1:441.10, 2:573.90};          // EAEDC gross monthly income limit, living alone / with spouse, with shelter costs (mass.gov EAEDC page)
-const VA_NETWORTH = 163699;                     // VA pension net-worth limit, 12/1/2025–11/30/2026 (va.gov)
-const VA_MAPR_AA = {vet1:29093, vet2:34488, spouse:18697}; // VA pension MAPR with Aid & Attendance, eff. 12/1/2025 (va.gov)
+const VA_NETWORTH = 169593;                     // VA pension net-worth limit, 12/1/2026–11/30/2027 (va.gov)
+const VA_MAPR_AA = {vet1:30141, vet2:35730, spouse:19371}; // VA pension MAPR with Aid & Attendance, eff. 12/1/2026 (va.gov)
 const SNAP_MAX1 = 306;
 const SNAP_STD = {1:217,2:217,3:217,4:229,5:268,6:308};   // FY2027 standard deduction / month (mass.gov, 106 CMR 364.400)
 const SNAP_SUA = 945;                           // FY2027 heating standard utility allowance / month (mass.gov, 106 CMR 364.945)
@@ -1410,13 +1410,13 @@ function programs(){
       valTxt: st==="no"?"—":(est>0?`~${money(est)}/yr (max ${money(mapr)})`:`up to ${money(mapr)}/yr`),
       why: why,
       form:"VA Form 21-2680 + pension application.",forml:"https://www.va.gov/pension/aid-attendance-housebound/",
-      docs:["DD-214 (shows service dates — confirms the wartime requirement)","Doctor's statement on care needs","Income & net-worth statement (limit $163,699 through Nov 30, 2026)","Care/medical expense records — these reduce countable income"],
+      docs:["DD-214 (shows service dates — confirms the wartime requirement)","Doctor's statement on care needs","Income & net-worth statement (limit $169,593 through Nov 30, 2027)","Care/medical expense records — these reduce countable income"],
       where:"File with the VA; a free accredited VSO (Veterans Service Officer) or the town Veterans' Agent can do this with you — never pay someone to file it."});
   }
 
   // 9b. VA Veterans Pension / Survivors Pension WITHOUT Aid & Attendance (added 2026-09-27, gap audit #2).
   // Basic pension needs no care need: veteran 65+ (or permanently disabled); a surviving spouse who hasn't remarried has no age test.
-  // MAPR minus countable income; medical costs (incl. Medicare premiums) above 5% of MAPR are deducted. va.gov pension/survivors rates, eff. 12/1/2025.
+  // MAPR minus countable income; medical costs (incl. Medicare premiums) above 5% of MAPR are deducted. va.gov pension/survivors rates, eff. 12/1/2026.
   if((A.veteran==="vet"||A.veteran==="spouse") && A.adl!=="yes" && A.wartime!=="no" && (A.veteran==="spouse" || age>=65 || disabled)){
     const wt = A.wartime==="yes", sp = A.veteran==="spouse";
     const mapr = sp ? VA_MAPR.spouse : (A.marital==="married" ? VA_MAPR.vet2 : VA_MAPR.vet1);
