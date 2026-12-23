@@ -130,6 +130,13 @@ ul.group { margin-bottom: 0; }
 /* the phone sticky button is gone (the header button stays on screen), so drop the room styles.css keeps for it */
 @media (max-width: 720px) { body.home-v4 { padding-bottom: 0; } }
 
+/* App Store badge: Apple's own artwork, kept on our site (the page only loads images from itself) */
+.app-badge { display: inline-block; margin-top: 12px; border-radius: 8px; }
+.app-badge img { display: block; width: 150px; height: auto; }
+.app-badge:focus-visible { outline: 3px solid currentColor; outline-offset: 3px; }
+.hv4 .app-get { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); }
+.hv4 .app-get .body { margin: 0; }
+
 /* footer mark beside the name */
 .footer-brand .brand-name { display: inline-flex; align-items: center; gap: 8px; }
 .footer-brand .brand-name svg { width: 32px; height: 32px; flex: none; }
