@@ -359,8 +359,8 @@
     .qnav > summary::-webkit-details-marker { display: none; }
     .qnav > summary::after { content: "▾"; font-size: 14px; color: var(--t-muted); }
     .qnav[open] > summary::after { content: "▴"; }
-    .qnav-c { font-size: 13.5px; font-weight: 700; color: var(--t-muted); margin-left: auto; white-space: nowrap; }
-    @media (min-width: 900px) { .qnav > summary { display: block; } .qnav-c { display: block; margin: 2px 0 0; } }
+    .qnav-c { font-size: 13.5px; font-weight: 700; color: var(--t-muted); margin-left: auto; min-width: 0; text-align: right; }
+    @media (min-width: 900px) { .qnav > summary { display: block; } .qnav-c { display: block; margin: 2px 0 0; text-align: left; } }
     .qnav ol { list-style: none; margin: 6px 0 0; padding: 0; }
     .qnav li { margin: 0; }
     .tool .qn { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: none; border: 0; border-radius: 9px; padding: 7px 8px; font: inherit; font-size: 15.5px; color: var(--ink); cursor: pointer; }

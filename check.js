@@ -72,16 +72,16 @@ const Q = [
     help:"Check the deed or the top of the tax bill. \"In a trust\" = a family/living trust owns the home. \"Life estate\" is a legal arrangement (often for Medicaid planning). Don't know? Tap \"I'm not sure.\"",
     opts:[{v:"own_name",l:"In their own name"},{v:"trust",l:"In a trust"},{v:"life_estate",l:"Life estate"},{v:"multi",l:"Shared with others on the deed"}],
     showIf:a=>a.housing==="own"},
-  {id:"incomeSS", type:"currency", period:"mo", q:n=>n.marital==="married"?`Social Security income for ${who(n)==="this person"?"them":who(n)} and their spouse, combined?`:`${whoC(n)} Social Security income?`, hint:"Just Social Security, before Medicare is taken out. If married, add both spouses together. Pick per month or per year. If none, tap None.", none:true,
+  {id:"incomeSS", type:"currency", period:"mo", q:n=>n.marital==="married"?`Social Security income for ${who(n)==="this person"?"them":who(n)} and their spouse, combined?`:`${whoC(n)} Social Security income?`, hint:a=>`Just Social Security, before Medicare is taken out. ${a.marital==="married"?"Add both spouses together. ":""}Pick per month or per year. If none, tap None.`, none:true,
     help:"The yearly Social Security total BEFORE the Medicare premium comes out — it's on the annual Social Security letter (Social Security benefit statement, Form SSA-1099). If you only know the monthly deposit, add about "+PARTB_TXT+"/month for Medicare Part B, then × 12. A rough number is fine."},
-  {id:"incomeOther", type:"currency", period:"yr", q:n=>n.marital==="married"?"Other income — both spouses combined?":"Other income?", hint:"Everything except Social Security — pensions, wages, individual retirement account (IRA) withdrawals, interest. If married, include the spouse's income too, even if the spouse still works. Pick per month or per year.", none:true,
+  {id:"incomeOther", type:"currency", period:"yr", q:n=>n.marital==="married"?"Other income — both spouses combined?":"Other income?", hint:a=>`Everything except Social Security — pensions, wages, individual retirement account (IRA) withdrawals, interest. ${a.marital==="married"?"Include the spouse's income too, even if the spouse still works. ":""}Pick per month or per year.`, none:true,
     help:"Add up pensions, any wages, IRA/401(k) withdrawals, interest & dividends, and rental income — everything EXCEPT Social Security. A close estimate is fine."},
   {id:"pubPension", type:"single", q:n=>`Does ${who(n)} (or a spouse, living or late) get a pension from a government job that did NOT pay into Social Security?`, hint:"In Massachusetts this includes most public school teachers, and many police officers, firefighters, and city or state workers.",
     help:"Answer Yes if the job paid into a public retirement system (like the Massachusetts Teachers' Retirement System) instead of Social Security — whether it's their own pension or a spouse's. A 2025 law ended the rules that used to cut Social Security for these families, so some are now owed money they never applied for.",
     opts:[{v:"yes",l:"Yes"},{v:"no",l:"No"}], showIf:a=>Math.max(num(a.age), a.marital==="married"?num(a.spouseAge):0)>=55},
   {id:"assets", type:"currency", q:"Roughly, total savings & investments?", hint:"Do NOT count the home or one car.", none:true,
     help:"Add up checking, savings, CDs, and investment/IRA accounts. Do NOT count the home they live in or one car. A ballpark is fine."},
-  {id:"medExpenses", type:"currency", q:"Yearly out-of-pocket medical costs?", hint:"A rough estimate is fine. Enter 0 if unsure.", optional:true, none:true,
+  {id:"medExpenses", type:"currency", q:"Yearly out-of-pocket medical costs?", hint:"A rough estimate is fine.", optional:true, none:true,
     help:"Out-of-pocket health costs over a year: premiums, copays, prescriptions, dental, glasses. Seniors get extra food-assistance (SNAP) credit for these, so even a rough number helps."},
   {id:"propTax", type:"currency", q:"Yearly property tax bill?", hint:"Your best estimate is fine.", showIf:a=>a.housing==="own",
     help:"On the city/town property tax bill. It often comes quarterly — add the four quarters. You can also look it up free on the town's online assessor database by address."},
@@ -407,6 +407,10 @@ function editDist(a,b){   // letters added, dropped, changed or swapped
 function townNear(s){
   const k=townKey(s); if(!TOWNS || k.length<3) return [];
   if(VILLAGES[k]) return [VILLAGES[k]];
+  const full=townLookup(k.replace(/^(n|no)\s+/,"north ").replace(/^(s|so)\s+/,"south ").replace(/^e\s+/,"east ").replace(/^w\s+/,"west ").replace(/^mt\s+/,"mount "));   // N Attleboro, W Springfield
+  if(full) return [full.name];
+  const starts=[]; for(const kk in TOWN_IDX) if(kk.startsWith(k)) starts.push(TOWN_IDX[kk]);   // Manchester (By The Sea)
+  if(starts.length) return starts.sort((a,b)=>a.length-b.length||a.localeCompare(b)).slice(0,3);
   const part=townLookup(k.replace(/^(north|south|east|west|n|s|e|w|no|so)\s+/,""));   // East Falmouth, South Weymouth
   if(part) return [part.name];
   const most=k.length<=4?1:2, hits=[];
@@ -535,10 +539,10 @@ async function downloadForm(kind, btn){
     const r=await fetch(F.file); if(!r.ok) throw new Error("form download failed ("+r.status+")");
     const bytes=new Uint8Array(await r.arrayBuffer());
     const town=(townLookup(A.town)||{}).name||A.town;
-    let out = await BFForms[F.fn](PDFLib, bytes, A, PK, town, F.year);
+    let out = await BFForms[F.fn](PDFLib, bytes, A, pkClean(), town, F.year);
     if(BFForms.signMarks) out = await BFForms.signMarks(PDFLib, out, kind, A.marital==="married");
     saveFile(new Blob([out],{type:"application/pdf"}), F.out);
-    btn.innerHTML="✓ Downloaded — tap again for a fresh copy"; pkSay(btn,pkChanged());
+    btn.innerHTML="✓ Downloaded — tap again for a fresh copy"; pkSay(btn,pkLeftOut()+pkChanged());
   }catch(e){ btn.innerHTML="Couldn't build the form — try again"; pkSay(btn,pkProblem(e)); console.error(e); }
   finally{ btn.disabled=false; setTimeout(()=>{ if(btn.innerHTML.startsWith("✓")||btn.innerHTML.startsWith("Couldn't")) btn.innerHTML=old; }, 8000); }
 }
@@ -635,9 +639,35 @@ function guideSteps(formsHtml){
   if(has("961")||has("saca2")||has("97")) steps.push({k:"assetBank", q:"About how much is in checking and savings, all together?", h:"Some forms ask for this. Skip if you'd rather not say.", t:"money"});
   return steps;
 }
+// What the forms can't use, in a sentence ("" when it's fine). Used by the wizard, the details box and pkClean below.
+function pkBad(k,v){
+  v=String(v==null?"":v).trim(); if(!v) return "";
+  if(k==="dob"||k==="spouseDob"){
+    const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(v), y=m?+m[1]:0, d=m?new Date(y,m[2]-1,+m[3]):null;
+    return (!d || d>new Date() || new Date().getFullYear()-y>120) ? "That date of birth can't be right. Check the year." : "";
+  }
+  if(k==="zip") return /^\d{5}([-\s]?\d{4})?$/.test(v) ? "" : "A ZIP code is 5 numbers, like 01721.";
+  if(k==="phone"){ const d=v.replace(/\s*(x|ext\.?|extension)\s*\d+$/i,"").replace(/\D/g,""); return d.length===10||(d.length===11&&d[0]==="1") ? "" : "Type the phone number with its area code: 10 numbers."; }
+  if(k==="medicareNo") return /^[1-9][A-Z][A-Z0-9]\d[A-Z][A-Z0-9]\d[A-Z]{2}\d{2}$/i.test(v.replace(/[-\s]/g,"")) ? "" : "That doesn't look like a Medicare number. It has 11 letters and numbers, like 1EG4-TE5-MK73. Check the card, or skip this one.";
+  if(PK_CASH.includes(k)) return typedNumber(v)===null ? "Type just the dollar amount in numbers, like 1500." : "";
+  return "";
+}
+const PK_CASH=["spouseSS","spouseOther","incPension","incWages","incInterest","incRental","incOther","assetBank","assetInvest","mortgage"];
+const PK_NAMES={dob:"date of birth",spouseDob:"spouse's date of birth",zip:"ZIP code",phone:"phone number",medicareNo:"Medicare number"};
+// The details that go on a form or letter: anything that can't be right is left blank instead of printed.
+function pkClean(){ const o={...PK}; Object.keys(o).forEach(k=>{ if(pkBad(k,o[k])) o[k]=""; }); return o; }
+function pkLeftOut(){ const l=Object.keys(PK).filter(k=>pkBad(k,PK[k])).map(k=>PK_NAMES[k]||"one dollar amount");
+  return l.length ? `Left blank because it didn't look right: ${[...new Set(l)].join(", ")}. Fix it under "All details", or write it in by hand. ` : ""; }
+// Two things that can be right but usually aren't: asked once, then Next goes on.
+function pkOdd(k,v){
+  if(k==="dob" && num(A.age)>0){ const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(v); if(m){ const n=new Date(); let a=n.getFullYear()-m[1]; if(n.getMonth()+1<+m[2]||(n.getMonth()+1===+m[2]&&n.getDate()<+m[3])) a--;
+    if(Math.abs(a-num(A.age))>1) return `That makes ${who(A)==="this person"?"them":who(A)} ${a}, but the check has ${Math.round(num(A.age))}. If the date is right, tap Next again, then change the age in the check.`; } }
+  if((k==="fullName"||k==="spouseName") && /[^\u0000-\u024F\u1E00-\u1EFF\u2000-\u206F]/.test(v)) return "The state's forms can only print the letters A to Z and their accents. Type the name the way it's printed on the Medicare card. To go on anyway, tap Next again.";
+  return "";
+}
 function openGuide(){
   const forms=document.querySelector(".packet")?document.querySelector(".packet").innerHTML:"";
-  const steps=guideSteps(forms); let k=Math.max(0, steps.findIndex(s=>!PK[s.k])); if(k<0) k=0;
+  const steps=guideSteps(forms); let k=Math.max(0, steps.findIndex(s=>!PK[s.k]||pkBad(s.k,PK[s.k]))); if(k<0) k=0;
   let ov=document.getElementById("pkGuide"); if(ov) ov.remove();
   ov=document.createElement("div"); ov.id="pkGuide"; ov.className="pk-guide-ov"; ov.setAttribute("role","dialog"); ov.setAttribute("aria-modal","true");
   document.body.appendChild(ov);
@@ -661,8 +691,14 @@ function openGuide(){
       <button type="button" class="pg-skip">Skip this one</button></div>`;
     const inp=ov.querySelector("#pgIn"); setTimeout(()=>inp.focus(),50);
     const save=()=>{ PK[s.k]=inp.value.trim(); saveProgress(); };
-    ov.querySelector(".pg-next").onclick=()=>{ save(); k++; draw(); };
-    inp.onkeydown=e=>{ if(e.key==="Enter"){ e.preventDefault(); save(); k++; draw(); } };
+    let warned=null;
+    const next=()=>{ const v=inp.value.trim(), half=s.t==="date" && !v && inp.validity && inp.validity.badInput;
+      const bad=half?"Finish the date: month, day and year.":pkBad(s.k,v), msg=bad||(warned!==v?pkOdd(s.k,v):"");
+      if(msg){ if(!bad) warned=v; inp.setAttribute("aria-invalid","true"); sayUnder(inp,"pgwarn",msg); inp.focus(); return; }
+      save(); k++; draw(); };
+    inp.addEventListener("input",()=>{ inp.removeAttribute("aria-invalid"); const w=ov.querySelector("#pgwarn"); if(w) w.remove(); });
+    ov.querySelector(".pg-next").onclick=next;
+    inp.onkeydown=e=>{ if(e.key==="Enter"){ e.preventDefault(); next(); } };
     const bk=ov.querySelector(".pg-back"); if(bk) bk.onclick=()=>{ save(); k--; draw(); };
     ov.querySelector(".pg-skip").onclick=()=>{ k++; draw(); };
     ov.querySelector(".pg-x").onclick=()=>{ save(); ov.remove(); results(); const pk=document.getElementById("packet"); if(pk) pk.scrollIntoView({block:"start"}); };
@@ -749,7 +785,7 @@ async function downloadLetter(kind){
     if(line.trim()) { page.drawText(line.trim(),{x:72,y,size,font:f}); } y-=size+5; };
   const gap=n=>{ y-=n; };
   L(new Date().toLocaleDateString("en-US",{year:"numeric",month:"long",day:"numeric"})); gap(10);
-  L(PK.fullName||"[Your full name]"); L(PK.street||"[Street address]"); L(`${town}, MA ${PK.zip||""}`.trim()); if(PK.phone) L(PK.phone); gap(14);
+  const pc=pkClean(); L(pc.fullName||"[Your full name]"); L(pc.street||"[Street address]"); L(`${town}, MA ${pc.zip||""}`.trim()); if(pc.phone) L(pc.phone); gap(14);
   if(F.to==="assessor"){ L("Board of Assessors"); L(`${town}, Massachusetts`); }
   else if(F.to==="masshealth"){ L("MassHealth Enrollment Center"); L("PO Box 4405"); L("Taunton, MA 02780-0968"); }
   else if(F.to==="saca"){ L("MassHealth Enrollment Center"); L("PO Box 290794"); L("Charlestown, MA 02129-0214"); }
@@ -757,7 +793,7 @@ async function downloadLetter(kind){
   gap(14);
   L(`Re: ${F.title}${F.to==="assessor"?` — Fiscal Year ${fyr}`:""}`,{bold:true}); gap(10);
   L(F.to==="assessor"?"Dear Board of Assessors,":"To whom it may concern,"); gap(4);
-  L(`Please find enclosed my completed ${F.title}${F.to==="assessor"?` for Fiscal Year ${fyr}`:""}. I have included copies of the documents listed below. Please contact me${PK.phone?` at ${PK.phone}`:""} if you need anything else to process my application.`);
+  L(`Please find enclosed my completed ${F.title}${F.to==="assessor"?` for Fiscal Year ${fyr}`:""}. I have included copies of the documents listed below. Please contact me${pc.phone?` at ${pc.phone}`:""} if you need anything else to process my application.`);
   gap(8); L("Enclosed:",{bold:true}); F.docs.forEach(d=>L("•  "+d)); gap(18);
   L("Sincerely,"); gap(34); L("______________________________"); L(PK.fullName||"[Your name]");
   const out=await doc.save(); saveFile(new Blob([out],{type:"application/pdf"}), `Cover-letter-${kind}.pdf`);
@@ -791,17 +827,17 @@ function packetCard(ps){
   if(mspForm) forms.push(`<div class="pk-form"><button type="button" class="btn prim pk-dl" data-form="msp">⬇ Medicare Savings Program application — pre-filled</button>
     <p class="pk-note">Still to add by hand: SSN, ${A.citizen==="citizen"||A.citizen==="qualified"?"":"citizenship questions, "}anything you skipped in Step 1 (birth date, Medicare number, spouse's share of income), and the signature on page 3 (both spouses sign if married and living together). Mail to MassHealth Enrollment Center, PO Box 4405, Taunton, MA 02780-0968, or fax (857) 323-8300. Free help: SHINE, (800) 243-4636.</p></div>`);
   if(A.housing==="own" && (open("ex41c")||open("ex17d"))) forms.push(`<div class="pk-form"><button type="button" class="btn prim pk-dl" data-form="961">⬇ Senior exemption application (Form 96-1) — pre-filled</button>
-    <p class="pk-note">Still to add by hand: date of birth if you skipped it in Step 1, a breakdown of other income, bank and investment details, and the signature on page 3. Bring or mail it to the ${town} Board of Assessors by April 1, or within 3 months after the actual tax bills are mailed — whichever is later.</p></div>`);
+    <p class="pk-note">Still to add by hand: ${pkClean().dob?"":"date of birth, "}a breakdown of other income, bank and investment details, and the signature on page 3. Bring or mail it to the ${town} Board of Assessors by April 1, or within 3 months after the actual tax bills are mailed — whichever is later.</p></div>`);
   const age=Math.max(num(A.age)||0, A.marital==="married"?(num(A.spouseAge)||0):0);
   const assessorLine=`Bring or mail it to the ${town} Board of Assessors by April 1, or within 3 months after the actual tax bills are mailed — whichever is later.`;
   if(A.housing==="own" && open("ex17d") && A.marital==="widowed" && age<70) forms.push(`<div class="pk-form"><button type="button" class="btn prim pk-dl" data-form="962">⬇ Surviving-spouse exemption (Form 96-2) — pre-filled</button>
     <p class="pk-note">Still to add by hand: your late spouse's name and date of death, your bank and investment details, and your signature. Attach a copy of the death certificate the first year. ${assessorLine}</p></div>`);
   if(A.housing==="own" && open("vet22")) forms.push(`<div class="pk-form"><button type="button" class="btn prim pk-dl" data-form="964">⬇ Veterans exemption (Form 96-4) — pre-filled</button>
-    <p class="pk-note">Still to add by hand: service details, your VA disability rating letter, and your signature. Attach discharge papers (DD-214) the first year. ${assessorLine} A free Veterans Service Officer can help.</p></div>`);
+    <p class="pk-note">${A.vaDis==="none"?"<b>Only worth sending without a VA disability rating</b> if the veteran has a Purple Heart, was a prisoner of war, or has one of the medals listed on the form. Still to add by hand: service details and your signature.":"Still to add by hand: service details, your VA disability rating letter, and your signature."} Attach discharge papers (DD-214) the first year. ${assessorLine} A free Veterans Service Officer can help.</p></div>`);
   if(A.housing==="own" && open("blind37a")) forms.push(`<div class="pk-form"><button type="button" class="btn prim pk-dl" data-form="963">⬇ Blind exemption (Form 96-3) — pre-filled</button>
     <p class="pk-note">Still to add by hand: your Mass. Commission for the Blind registration (or a doctor's letter) and your signature. ${assessorLine}</p></div>`);
   if(A.housing==="own" && open("defer41a")) forms.push(`<div class="pk-form"><button type="button" class="btn prim pk-dl" data-form="97">⬇ Senior tax deferral (Form 97) — pre-filled</button>
-    <p class="pk-note">Still to add by hand: date of birth if you skipped it in Step 1, how much tax to defer, mortgage details, a breakdown of other income, and your signature. It also needs the Tax Deferral and Recovery Agreement (Form 97-1) from the assessor. Talk it over with family first — it's repaid when the home is sold. ${assessorLine}</p></div>`);
+    <p class="pk-note">Still to add by hand: ${pkClean().dob?"":"date of birth, "}how much tax to defer, mortgage details, a breakdown of other income, and your signature. It also needs the Tax Deferral and Recovery Agreement (Form 97-1) from the assessor. Talk it over with family first — it's repaid when the home is sold. ${assessorLine}</p></div>`);
   const tw=townLookup(A.town);
   if(A.housing==="own" && tw && tw.cpa && tw.cpas && age>=60 && (open("ex41c")||open("cb"))) forms.push(`<div class="pk-form"><button type="button" class="btn prim pk-dl" data-form="cp4">⬇ Community Preservation Act surcharge exemption (Form CP-4) — pre-filled</button>
     <p class="pk-note">For low- and moderate-income seniors 60+ in ${tw.name}. Still to add by hand: household members and their income (Schedules C–E), and your signature. ${assessorLine}</p></div>`);
@@ -810,7 +846,7 @@ function packetCard(ps){
   const cbProg=(ps||[]).find(x=>x.id==="cb");
   if(open("cb") && (A.housing==="own"||A.housing==="rent") && cbProg && cbProg.prevOver) forms.push(`<div class="pk-form"><p class="pk-note"><b>Circuit Breaker (Schedule CB):</b> under the ${CB_YEAR} limits but over the ${CB_PREV.year} ones, so this is for the ${CB_YEAR} return (filed in ${CB_YEAR+1}). There's no pre-filled form for that year here yet: use the ${CB_YEAR} Schedule CB with that return. Free help: AARP Tax-Aide or the Council on Aging.</p></div>`);
   else if(open("cb") && (A.housing==="own"||A.housing==="rent")) forms.push(`<div class="pk-form"><button type="button" class="btn prim pk-dl" data-form="cb">⬇ Circuit Breaker tax credit (Schedule CB, 2025) — pre-filled</button>
-    <p class="pk-note">Printed in: name, address, ${A.housing==="own"?"homeowner, assessed value, Social Security and property tax":"renter, Social Security and rent"}. Still to add: Social Security number, lines 3, 5, 6 and 8 (they come from the tax return)${A.housing==="own"?", half of water and sewer bills (line 13)":", the landlord's name and address"}, and the math on the lines after that. File it <b>with the Massachusetts Form 1 tax return for 2025</b> — even if ${who(A)==="this person"?"they don't":who(A)+" doesn't"} normally file. Free help: AARP Tax-Aide or the Council on Aging. Missed years can be claimed up to 3 years back, each with that year's Schedule CB.</p></div>`);
+    <p class="pk-note">This is the form for ${CB_PREV.year}, when the most was ${money(CB_PREV.max)}. The ${money(CB_MAX)} above is for the ${CB_YEAR} return, filed in ${CB_YEAR+1}. Printed in: name, address, ${A.housing==="own"?"homeowner, assessed value, Social Security and property tax":"renter, Social Security and rent"}. Still to add: Social Security number, lines 3, 5, 6 and 8 (they come from the tax return)${A.housing==="own"?", half of water and sewer bills (line 13)":", the landlord's name and address"}, and the math on the lines after that. File it <b>with the Massachusetts Form 1 tax return for 2025</b> — even if ${who(A)==="this person"?"they don't":who(A)+" doesn't"} normally file. Free help: AARP Tax-Aide or the Council on Aging. Missed years can be claimed up to 3 years back, each with that year's Schedule CB.</p></div>`);
   // MassHealth senior application: for 65+ who need MassHealth in-home care, or Health Safety Net above the
   // Medicare Savings income limit (the MSP application covers HSN below it).
   if(num(A.age)>=65 && (open("mhcommunity") || (open("hsn") && !mspForm))) forms.push(`<div class="pk-form"><button type="button" class="btn prim pk-dl" data-form="saca2">⬇ MassHealth senior application (SACA-2) — pre-filled</button>
@@ -838,8 +874,8 @@ function packetCard(ps){
   let h=`<div class="packet" id="packet"><h3>📄 Your claim packet</h3>
     <p class="pk-lead">Forms and numbers filled in from your answers, <b>right here on this device — nothing is sent to us.</b></p>`;
   if(forms.length){
-    const nSteps=guideSteps(forms.join("")).length, filled=guideSteps(forms.join("")).filter(s=>PK[s.k]).length;
-    h+=`<div class="pk-guidebox"><button type="button" class="btn prim pk-guide">✍️ ${filled?"Finish filling in my forms":"Fill in my forms"} — ${nSteps} quick questions</button>
+    const nSteps=guideSteps(forms.join("")).length, filled=guideSteps(forms.join("")).filter(s=>PK[s.k]&&!pkBad(s.k,PK[s.k])).length;
+    h+=`<div class="pk-guidebox"><button type="button" class="btn prim pk-guide">✍️ ${filled>=nSteps?"Review my form details":filled?"Finish filling in my forms":"Fill in my forms"} — ${nSteps} quick questions</button>
       <p class="pk-note">One question at a time. It puts your name, address and other details on every form below. Skip anything you'd rather not answer.${filled?` (${filled} of ${nSteps} done.)`:""}</p></div>`;
     const v=k=>String(PK[k]||"").replace(/"/g,"&quot;");
     const fld=(k,label,type,extra)=>`<label>${label}<input type="${type||"text"}" data-pk="${k}" autocomplete="off" value="${v(k)}"${extra||""}></label>`;
@@ -865,7 +901,7 @@ function packetCard(ps){
   }
   h+=ws;
   if(todo.length){
-    h+=`<div class="pk-check"><div class="pk-h">Checklist</div><ul>${todo.map(p=>`<li><span class="pk-box" aria-hidden="true"></span><span><b>${p.name}</b>${p.form?` — ${p.form}`:""}</span></li>`).join("")}</ul>${moreN>0?`<p class="pk-note">+ ${moreN} more worth a look in the full list below.</p>`:""}</div>`;
+    h+=`<div class="pk-check"><div class="pk-h">Checklist</div><ul>${todo.map(p=>`<li><span class="pk-box" aria-hidden="true"></span><span><b>${p.name}</b>${p.form?` — ${p.form}`:""}</span></li>`).join("")}</ul>${moreN>0?`<p class="pk-note">+ ${moreN} more worth a look in the full list above.</p>`:""}</div>`;
   }
   h+=`<button type="button" class="btn ghost pk-print">🖨 Print just this packet</button></div>`;
   return h;
@@ -876,6 +912,8 @@ function wirePacket(){
     const tot=ks.reduce((a,k)=>a+(num(PK[k])||0),0), want=num(A.incomeOther)||0;
     sumEl.textContent = any ? `These add up to ${money(tot)}${want?` — your answer earlier was ${money(want)} a year`:""}.` : ""; };
   document.querySelectorAll("[data-pk]").forEach(el=>el.addEventListener("input",()=>{ PK[el.dataset.pk]=el.value; updSum(); saveProgress(); }));
+  document.querySelectorAll(".pk-opt [data-pk]").forEach(el=>{ const say=()=>{ const id="pkbad-"+el.dataset.pk, m=pkBad(el.dataset.pk,el.value), w=document.getElementById(id);
+      if(m){ sayUnder(el,id,m); el.setAttribute("aria-invalid","true"); } else { if(w) w.remove(); el.removeAttribute("aria-invalid"); } }; el.addEventListener("change",say); if(pkBad(el.dataset.pk,el.value)) say(); });
   updSum();
   document.querySelectorAll(".pk-letter").forEach(b=>b.addEventListener("click",()=>pkMake(b,()=>downloadLetter(b.dataset.form))));
   const gd=document.querySelector(".pk-guide");
@@ -1150,7 +1188,7 @@ function render(){
   // Audit F6 (2026-09-29): after an answer, move focus to the new question. The answer button that had focus is destroyed
   // by the re-render, which dropped keyboard and screen-reader users back to the top of the page (23 Tab presses to get
   // back on a desktop). Not on first load; text-box screens already focus their box.
-  if((q.type==="single"||q.type==="multi") && renderCount>1 && q.id!==lastQid){ const qh=document.getElementById("qtext"); if(qh){ try{ qh.focus({preventScroll:true}); }catch(e){ qh.focus(); } } }
+  if((q.type==="single"||q.type==="multi"||q.quick||TOUCH) && renderCount>1 && q.id!==lastQid){ const qh=document.getElementById("qtext"); if(qh){ try{ qh.focus({preventScroll:true}); }catch(e){ qh.focus(); } } }
   lastQid=q.id;
   const qst=document.getElementById("qstatus"); if(qst) qst.textContent=`Question ${i+1} of ${qn.txt}`;   // the live region is now just this line (F7)
   const back=document.getElementById("back"); if(back) back.onclick=()=>{ if(tapTooSoon()) return; i=Math.max(0,i-1);render();};
@@ -1297,8 +1335,19 @@ const HEAP_SMI60 = {1:53585,2:70073,3:86561,4:103049,5:119536,6:136024,7:139116,
 // Mass Save 'Enhanced Incentive' upper limits (80% SMI), 2026-2027 heating season, masssave.com income-based-offers
 // (checked 2026-09-30). Used instead of round(60% x 4/3), which came out $1 low for 5, 6 and 8 people.
 const MASSSAVE_ENH80 = {1:71447,2:93431,3:115415,4:137399,5:159382,6:181366,7:185488,8:189610,9:193732,10:197854};
+// Health Connector open enrollment for 2027: Oct 23, 2026 - Jan 23, 2027. Enroll by Dec 23 for coverage on Jan 1, by Jan 23 for Feb 1; MassHealth
+// and people newly qualifying for ConnectorCare can enroll any time (mahealthconnector.org, read 2026-12-24). NEXT OCTOBER: new dates.
+function connectorDates(){
+  const d=new Date(), anyTime=" MassHealth takes applications all year, and so does ConnectorCare for people applying for the first time.";
+  if(d < new Date(2026,11,24)) return "Open enrollment for 2027 runs until January 23, 2027. Enroll by December 23 to be covered on January 1."+anyTime;
+  if(d < new Date(2027,0,24)) return "Open enrollment for 2027 runs until January 23, 2027, for coverage that starts February 1."+anyTime;
+  return "Open enrollment for 2027 ended January 23, 2027. Someone who loses other coverage or has another big life change can still enroll during the year."+anyTime;
+}
 // citizenship gate for federal means-tested programs (SNAP/MSP/SSI)
 function citizenOK(){ return A.citizen!=="other"; } // citizen or qualified immigrant
+// Immigration status and health coverage, 21-64: MassHealth Eligibility Operations Memo 26-10 (Sept 2026) and 130 CMR 504.006.
+// ConnectorCare from Jan 1, 2027: green card, Cuban/Haitian entrant or COFA only (Mass. Law Reform Institute, fall 2026).
+const CC_STATUS = " From January 1, 2027, ConnectorCare's lower prices are only for people with a green card, Cuban and Haitian entrants, and people from Micronesia, the Marshall Islands or Palau. Others who are lawfully here can still buy a full-price plan, and the Health Safety Net can cover care at hospitals and community health centers.";
 function citizenNote(){ return A.citizen==="qualified"?" (qualified-immigrant rules can add a waiting period — verify.)":""; }
 
 function programs(){
@@ -1439,8 +1488,8 @@ function programs(){
       if(homeInc>lim){ out.push(fa("no",`Everyone in the home counts: household income (~${money(homeInc)}) is above the ~${money(lim)} limit for ${homeHH===1?"1 person":homeHH+" people"}.`)); return; }
       out.push(fa("maybe",`Household income is under the ~${money(lim)} limit for ${homeHH===1?"1 person":homeHH+" people"} — the household applies together, for the home's heating costs.`)); return;
     }
-    const s = homeInc<=lim?"likely":"no";   // no eligibility above 60% of state median income
-    out.push(fa(s, s==="no"?`Household income (~${money(homeInc)}) is above the ~${money(lim)} limit for a household of ${homeHH} (60% of state median income).`:`Household income under the ~${money(lim)} limit for a household of ${homeHH} — heating help.${renter?" Renters qualify even if heat is included in rent.":""}`));
+    const s = homeInc<=lim?(A.alRes==="yes"?"maybe":"likely"):"no";   // no eligibility above 60% of state median income
+    out.push(fa(s, s==="no"?`Household income (~${money(homeInc)}) is above the ~${money(lim)} limit for a household of ${homeHH} (60% of state median income).`:`Household income under the ~${money(lim)} limit for a household of ${homeHH} — heating help.${A.alRes==="yes"?" In assisted living the heat is usually part of the monthly fee, so ask the local agency whether this residence counts before applying.":renter?" Renters qualify even if heat is included in rent.":""}`));
     function fa(s,w){return {id:"liheap",name:"Fuel Assistance (HEAP)",status:s,val:s==="no"?0:400,valTxt:s==="no"?"—":"~$200–$600+/winter (depends on funding)",why:w,
       form:"Application through your local Community Action agency.",forml:"https://www.mass.gov/how-to/apply-for-home-energy-assistance-heap",
       docs:["Last 4 weeks of income (all sources)","Most recent heating + electric bill","Lease or mortgage statement"],
@@ -1471,12 +1520,13 @@ function programs(){
     // 7 CFR 273.1: "Individuals must be considered residents of an institution when the institution provides them with the majority of
     // their meals (over 50 percent of three meals daily)" — ineligible, with narrow exceptions. The screener doesn't ask about meals.
     if(s!=="no" && A.alRes==="yes"){ s="maybe"; w += " In assisted living: if the residence provides most meals (more than half of three meals a day), federal rules usually count it as an institution and SNAP isn't available — ask DTA about the specific residence."; }
-    if(!citizenOK()){ s="no"; w="SNAP needs U.S. citizen or qualified-immigrant status — verify before applying."; }
+    const other=!citizenOK();   // 7 U.S.C. 2015(f): citizens, green cards, Cuban and Haitian entrants, Compact of Free Association
+    if(other && s!=="no"){ s="maybe"; w="Income looks low enough, but SNAP is only for some immigration statuses: Cuban and Haitian entrants, and people from Micronesia, the Marshall Islands or Palau. Refugees, asylees and people with other statuses can't get it until they have a green card. Family members who are citizens or have a green card can still apply for themselves."; }
     if(s!=="no" && A.citizen==="qualified"){ s="maybe"; w += " With a green card, most people need 5 years as a permanent resident first. There are exceptions, such as getting a disability benefit, 40 quarters of work or U.S. military service. The rules got stricter in November 2025, so have DTA check their exact status."; }
     // What SNAP would pay (how DTA works it out: mass.gov "How to calculate SNAP benefits"): the household maximum minus 30% of net
     // income. Utility costs count as a fixed allowance that depends on who pays for heat, which isn't asked, so renters get a range.
-    let sv=0, st="varies with income", sw="";
-    if(s!=="no" && A.alRes!=="yes"){
+    let sv=0, st=other?"depends on immigration status":"varies with income", sw="";
+    if(s!=="no" && A.alRes!=="yes" && !other){
       const n=hh===2?2:1, incKnown=!isUnknown("incomeSS")&&!isUnknown("incomeOther");
       if(!incKnown){ sv=SNAP_MIN*12; st=`$${SNAP_MIN}+/mo, depends on income`; sw=` The amount depends on income and costs, from $${SNAP_MIN} to $${SNAP_MAX[n]} a month for ${n===2?"2 people":"1 person"}.`; }
       else{
@@ -1503,8 +1553,9 @@ function programs(){
     const qmb = MSP_QMB[hh]||MSP_QMB[2];
     let s = inc<=lim?"likely":(inc<=lim+240?"maybe":"no");   // "maybe" only within the $20/mo general income disregard of the line
     let mw = s==="no"?`Income above the ~${money(lim)} limit (225% of poverty) for a household of ${hh}; a free SHINE counselor can double-check.`:`Massachusetts covers incomes up to ~${money(lim)} for a household of ${hh} with NO asset test — it pays the Part B premium (~$${Math.round(PARTB)}/mo).${inc<=qmb?` At this income (under ~${money(qmb)}) the QMB level can also cover Medicare deductibles and coinsurance.`:""} High-value, often missed.${citizenNote()}`;
-    if(!citizenOK()){ s="no"; mw="Needs U.S. citizen or qualified-immigrant status — verify."; }
-    out.push({id:"msp",name:"Medicare Savings Program (pays Part B)",status:s,val:s==="no"?0:Math.round(PARTB*12),valTxt:s==="no"?"—":`~${money(PARTB*12)}+/yr`,
+    const other=!citizenOK();
+    if(other && s!=="no"){ s="maybe"; mw="Income looks low enough, but this depends on the exact immigration status. Cuban and Haitian entrants, and people from Micronesia, the Marshall Islands or Palau, can get it. Since October 1, 2026, most people with another status can't until they have a green card. A SHINE counselor can check for free."; }
+    out.push({id:"msp",name:"Medicare Savings Program (pays Part B)",status:s,val:s==="no"||other?0:Math.round(PARTB*12),valTxt:s==="no"?"—":other?"depends on immigration status":`~${money(PARTB*12)}+/yr`,
       why:mw,
       form:"MassHealth Buy-In application (MSP).",forml:"https://www.mass.gov/info-details/get-help-paying-medicare-costs",
       docs:["Medicare card","Proof of income","Social Security award letter"],
@@ -1624,11 +1675,11 @@ function programs(){
   const ssiSsp = (ssiAL ? SSI_SSP_AL : SSI_SSP)[hh===2 ? 2 : 1];
   const ssiIncScreen = ssiSsp*12 + 240;   // federal rate + MA State Supplement + the $20/mo general income exclusion (2026-09-27: was federal-only)
   if((age>=65 || disabled) && assets<=ssiAssetCap+1000 && inc<ssiIncScreen){
-    const s = citizenOK()?"maybe":"no", fam = A.housing==="family" && !ssiAL;
+    const s = "maybe", fam = A.housing==="family" && !ssiAL;
     out.push({id:"ssi",name:"Supplemental Security Income (SSI)",status:s,
-      val: s==="no"||A.citizen==="qualified"?0:Math.round(12*Math.max(0, ssiSsp - Math.max(0, inc/12 - 20))),
-      valTxt: s==="no"?"—":`${fam?"up to ":""}~${money(Math.max(0, ssiSsp - Math.max(0, inc/12 - 20)))}/mo (federal + MA supplement)`,
-      why: citizenOK()?`Income and assets look low enough to be worth a hard look. SSI has a STRICT countable-asset limit (~$${ssiAssetCap.toLocaleString()}) and pays up to ~$${ssiFbr.toLocaleString()}/mo federal (${SSI_YEAR}), and Massachusetts adds a State Supplement — ~${money(ssiSsp)}/mo in total for ${hh===2?"a couple":"someone"} ${ssiAL?"in assisted living (the state's assisted-living rate — ask the residence whether it qualifies)":"who pays their own share of the housing costs"}.${fam?` Living with family and not paying a share, the most is lower: about ${money(hh===2?SSI_SSP_HOME[2]:SSI_SSP_HOME[1])}/mo${hh===2?" for a couple":""}. A small monthly payment toward the rent or mortgage can make a real difference, so ask Social Security about it.`:""} Some people with income a bit too high for federal SSI still qualify for the state supplement alone. Confirm exact countable assets & income — these limits are unforgiving, so this is a "verify," not a sure thing.${A.citizen==="qualified"?" Green-card holders generally also need 40 work quarters (plus a 5-year wait if they arrived after 8/22/1996), or a veteran connection.":""}`:"SSI needs U.S. citizen or qualified-immigrant status.",
+      val: A.citizen==="other"||A.citizen==="qualified"?0:Math.round(12*Math.max(0, ssiSsp - Math.max(0, inc/12 - 20))),
+      valTxt: A.citizen==="other"?"depends on immigration status":`${fam?"up to ":""}~${money(Math.max(0, ssiSsp - Math.max(0, inc/12 - 20)))}/mo (federal + MA supplement)`,
+      why: citizenOK()?`Income and assets look low enough to be worth a hard look. SSI has a STRICT countable-asset limit (~$${ssiAssetCap.toLocaleString()}) and pays up to ~$${ssiFbr.toLocaleString()}/mo federal (${SSI_YEAR}), and Massachusetts adds a State Supplement — ~${money(ssiSsp)}/mo in total for ${hh===2?"a couple":"someone"} ${ssiAL?"in assisted living (the state's assisted-living rate — ask the residence whether it qualifies)":"who pays their own share of the housing costs"}.${fam?` Living with family and not paying a share, the most is lower: about ${money(hh===2?SSI_SSP_HOME[2]:SSI_SSP_HOME[1])}/mo${hh===2?" for a couple":""}. A small monthly payment toward the rent or mortgage can make a real difference, so ask Social Security about it.`:""} Some people with income a bit too high for federal SSI still qualify for the state supplement alone. Confirm exact countable assets & income — these limits are unforgiving, so this is a "verify," not a sure thing.${A.citizen==="qualified"?" Green-card holders generally also need 40 work quarters (plus a 5-year wait if they arrived after 8/22/1996), or a veteran connection.":""}`:"SSI depends on the exact immigration status. Refugees, people granted asylum, Cuban and Haitian entrants and a few similar groups can get SSI, usually only for their first 7 years in that status. Most other statuses can't. Social Security checks the papers, and asking is free.",
       form:"Apply with the Social Security Administration.",forml:"https://www.ssa.gov/ssi/",
       docs:["Bank statements (asset limit is strict — ~$2,000 single / $3,000 couple)","Proof of income","ID & citizenship/immigration docs"],
       where:"Apply at ssa.gov or 1-800-772-1213. SSI in MA usually opens MassHealth automatically."});
@@ -1707,8 +1758,8 @@ function programs(){
   if(A.housing!=="family"){
     const utilLim = HEAP_SMI60[homeHH]||HEAP_SMI60[10];
     if(homeInc<=utilLim || A.subsidized==="yes"){
-      out.push({id:"utildisc",name:"Utility Discount Rate",status:"likely",val:0,valTxt:"a monthly discount on electric and gas",
-        why:"Households at or under 60% of state median income (or on Fuel Assistance, SNAP, MassHealth, etc.) get a discounted electric & gas rate (tiered by income), plus arrearage-forgiveness if bills are past due. Separate from — and stackable with — Fuel Assistance.",
+      out.push({id:"utildisc",name:"Utility Discount Rate",status:A.alRes==="yes"?"maybe":"likely",val:0,valTxt:"a monthly discount on electric and gas",
+        why:"Households at or under 60% of state median income (or on Fuel Assistance, SNAP, MassHealth, etc.) get a discounted electric & gas rate (tiered by income), plus arrearage-forgiveness if bills are past due. Separate from — and stackable with — Fuel Assistance."+(A.alRes==="yes"?" In assisted living this only helps if there is an electric or gas account in their own name.":""),
         form:"Enroll with the electric/gas utility (often automatic with Fuel Assistance/SNAP/MassHealth).",forml:"https://www.mass.gov/info-details/help-paying-your-utility-bill",
         docs:["Proof of income or a benefit-program enrollment letter","A recent utility bill"],
         where:"Call the utility's low-income/discount line, or it auto-applies once Fuel Assistance/SNAP/MassHealth is approved."});
@@ -1764,7 +1815,15 @@ function programs(){
 
   // 20. Community MassHealth / Frail Elder (the FREE, no-lawyer, no-lookback path — distinct from LTC planning)
   if(A.adl==="yes" && (age>=65 || disabled)){
-    out.push({id:"mhcommunity",name:"In-Home Care via MassHealth (Frail Elder Waiver)",status:"maybe",val:0,valTxt:"in-home care + dental",
+    if(Math.max(age,spouseAge)<60){
+      out.push({id:"mhcommunity",name:"In-Home Care via MassHealth (Personal Care Attendant)",status:"maybe",val:0,valTxt:"paid help at home",
+        why:"MassHealth can pay for a personal care attendant: someone they choose (or a helper chooses with them) to help with things like bathing, dressing, eating or getting around. It's for people with a permanent or long-lasting disability who need hands-on help with at least two of these. They need MassHealth Standard or CommonHealth first; under 65 with a disability there is no savings limit, and CommonHealth covers people whose income is too high for Standard."
+          +(A.citizen==="other"||A.citizen==="qualified"?" Which MassHealth they can get also depends on immigration status, so ask when applying.":""),
+        form:"Ask MassHealth for a referral to a Personal Care Management agency.",forml:"https://www.mass.gov/info-details/masshealth-personal-care-attendant-program-fact-sheet",
+        docs:["MassHealth card, or the MassHealth application","The doctor's name and phone number","A note on the help needed each day"],
+        where:"MassHealth customer service: (800) 841-2900. They can say which agency covers the town."});
+    }
+    else out.push({id:"mhcommunity",name:"In-Home Care via MassHealth (Frail Elder Waiver)",status:"maybe",val:0,valTxt:"in-home care + dental",
       why:"Needs help with daily activities — community MassHealth + the Frail Elder Waiver / Personal Care Attendant / adult day health can pay for care AT HOME. Limits: income up to about "+money(FEW_INC)+"/month and assets up to about $2,000 (a spend-down can apply), plus a nursing-home level of need. IMPORTANT: gifts or transfers of money in the past 5 years DO count for the Frail Elder Waiver — don't move or give away money before getting advice."
         +" After the person dies, MassHealth can ask their estate to pay back what it spent on waiver care for someone 55 or older, plus related hospital and drug costs. The estate can include the home. It waits while a husband or wife is still living, and families can ask for a hardship waiver."
         +(A.marital==="married"?" For a married couple, the spouse at home can keep much more than the $2,000.":"")
@@ -1843,13 +1902,16 @@ function programs(){
   else if(age<65 && A.medicare!=="yes" && A.healthCov!=="employer" && A.healthCov!=="masshealth"){
     const f = fplFor(hh), pct = inc/f;
     let st, why, name="Health Coverage Before Medicare";
-    if(A.healthCov==="connector"){ st="have"; why="Already on a Health Connector plan. Re-check it during open enrollment (starts Oct 23, 2026) — income changes can move you to a cheaper ConnectorCare tier."; }
-    else if(pct<=1.33){ st="likely"; why=`Income (~${money(inc)}) is at or under 133% of poverty — MassHealth (CarePlus/Standard) coverage, with no premium. ${MH_WORK_RULES}`; }
-    else if(pct<=4.0){ st="likely"; why=`Income (~${money(inc)}) is between 100% and 400% of poverty — ConnectorCare plans with low or $0 premiums (2026 plan year).`; }
+    if(A.healthCov==="connector"){ st="have"; why="Already on a Health Connector plan. Tell the Connector when income changes: it can move you to a cheaper ConnectorCare tier."+(A.citizen==="other"?CC_STATUS:""); }
+    else if(pct<=1.33){ st="likely"; why=`Income (~${money(inc)}) is at or under 133% of poverty — MassHealth (CarePlus/Standard) coverage, with no premium. ${MH_WORK_RULES}`;
+      if(A.citizen==="other"){ st="maybe"; name="Health Coverage Before Medicare (type depends on immigration status)";
+        why=`Income (~${money(inc)}) is low enough for MassHealth, but which kind depends on immigration status. Since October 1, 2026, adults who are refugees, asylees, parolees or in a similar status ${disabled?"and have a disability usually get MassHealth Family Assistance instead of full MassHealth":"usually get MassHealth Limited, which covers emergencies, plus the Health Safety Net for care at hospitals and community health centers"}. Cuban and Haitian entrants, and people from Micronesia, the Marshall Islands or Palau, can still get full MassHealth. One application checks all of these.`; }
+      else if(A.citizen==="qualified"){ st="maybe"; why+=" With a green card, full MassHealth usually starts after 5 years as a permanent resident. Before that, what they can get is more limited, and the same application checks it."; } }
+    else if(pct<=4.0){ st="likely"; why=`Income (~${money(inc)}) is between 100% and 400% of poverty — ConnectorCare plans with low or $0 premiums (2026 plan year).`; if(A.citizen==="other"){ st="maybe"; why+=CC_STATUS; } }
     else { st="maybe"; why=`Income is above 400% of poverty (~${money(4*f)}), so the 2026 federal premium help no longer applies — full-price Connector plans are still available, and a broker or navigator can compare.`; }
     if(disabled) why += " With a disability, MassHealth CommonHealth can also cover people whose income is too high for regular MassHealth.";
     if(age>=64) why += " Turning 65 soon: sign up for Medicare on time — the Part B late penalty is 10% for each year you could have enrolled and didn't.";
-    out.push({id:"health6064",name,status:st,val:0,valTxt:"health coverage",why:why+" Open enrollment for 2027 runs Oct 23 – Dec 23, 2026 (Dec 23 for Jan 1 coverage).",
+    out.push({id:"health6064",name,status:st,val:0,valTxt:"health coverage",why:why+" "+connectorDates(),
       form:"Apply through the Massachusetts Health Connector (one application covers MassHealth and ConnectorCare).",forml:"https://www.mahealthconnector.org/learn/plan-information/connectorcare-plans",
       docs:["Proof of income","Social Security numbers","Current coverage information, if any"],
       where:"MAhealthconnector.org or 1-877-623-6765; free in-person help from Navigators."});
@@ -1906,8 +1968,9 @@ function programs(){
   // 26. State Home Care Program (ASAP) — 60+, NOT MassHealth; income sets the co-pay, not eligibility
   if(A.adl==="yes" && (age>=60 || disabled)){
     const low = inc < 35784;
-    out.push({id:"homecare",name:"State Home Care Program",status:"likely",val:0,valTxt:low?"in-home help, low or no co-pay":"in-home help (co-pay by income)",
-      why:`Adults 60+ who need help at home can get care management plus services like homemaking, personal care, respite and meals through the local Aging Services Access Point — it is NOT MassHealth.${low?" At this income the monthly co-pay is small (or none for MassHealth members).":" Higher income means a percentage-based co-pay, not a no."}`,
+    const under60HC = Math.max(age,spouseAge)<60;
+    out.push({id:"homecare",name:"State Home Care Program",status:under60HC?"maybe":"likely",val:0,valTxt:under60HC?"in-home help, if they qualify":low?"in-home help, low or no co-pay":"in-home help (co-pay by income)",
+      why:`${under60HC?"The Home Care Program is mainly for people 60 and older. Under 60 it takes people with an Alzheimer's diagnosis, so ask. For ages 18 to 59 with another disability, MassAbility (the state's disability agency) has its own home care program: it helps with household tasks, has income limits, and is for people who live alone, with children under 18, or with an adult who has a disability. Call MassAbility Connect at 617-204-3665.":"Adults 60+ who need help at home can get care management plus services like homemaking, personal care, respite and meals through the local Aging Services Access Point — it is NOT MassHealth."}${under60HC?"":low?" At this income the monthly co-pay is small (or none for MassHealth members).":" Higher income means a percentage-based co-pay, not a no."}`,
       form:"Free in-home assessment by the local ASAP.",forml:"https://www.mass.gov/info-details/home-care-program",
       docs:["Income information","A note on the help needed at home"],
       where:"Call MassOptions at 800-243-4636 (Mon–Fri) to reach the local ASAP."});
@@ -1996,7 +2059,7 @@ function programs(){
       : md>1207 ? `The window for ${yr+1} closed on December 7. Someone in a Medicare Advantage plan can still make one change between January 1 and March 31, ${yr+1}. The next time anyone on Medicare can switch is October 15 to December 7, ${yr+1}.`
       : md<=331 ? `Someone in a Medicare Advantage plan can make one change until March 31, ${yr}. The next time anyone on Medicare can switch is October 15 to December 7, ${yr}.`
       : `The next time anyone on Medicare can switch is October 15 to December 7, ${yr} (the new plan starts January 1).`;
-    out.push({id:"medicareoe",name:"Medicare Plan Check-Up"+(oe?" (Oct 15 – Dec 7)":""),status:"maybe",val:0,valTxt:"often lowers drug & plan costs",
+    out.push({id:"medicareoe",name:oe?"Medicare Plan Check-Up (Oct 15 – Dec 7)":"Medicare Plan Check-Up",status:"maybe",val:0,valTxt:"often lowers drug & plan costs",
       why:"Plans change their drug lists, costs and doctor networks every year. "+swap+" In 2027, out-of-pocket costs for covered drugs are capped at $2,400. In Massachusetts, Medigap plans can't turn anyone down or charge more because of their health. A free SHINE counselor compares plans and doesn't sell insurance.",
       form:"Compare on Medicare's Plan Finder, or book a free SHINE appointment.",forml:"https://www.mass.gov/shine-program",
       docs:["Medicare card","Every prescription, with the dose and how often","The pharmacy they use","Doctors they want to keep"],
@@ -2135,9 +2198,9 @@ function programs(){
 
   // 39. EAEDC (added 2026-09-27, gap audit #17): state cash for people 65+ who aren't on SSI. Gross income limit $441.10/mo living alone
   // ($573.90 with a spouse), with shelter costs; citizen or eligible noncitizen; benefits go back to the application date. mass.gov EAEDC page.
-  if(age>=65 && citizenOK() && inc/12 < (EAEDC_INC[hh]||EAEDC_INC[2])){
+  if(age>=65 && inc/12 < (EAEDC_INC[hh]||EAEDC_INC[2])){
     out.push({id:"eaedc",name:"Emergency Aid to the Elderly (EAEDC cash)",status:"maybe",val:0,valTxt:"monthly state cash",
-      why:`State cash help for people 65+ who aren't getting SSI. The gross income limit is $${(EAEDC_INC[hh]||EAEDC_INC[2]).toFixed(2)}/month ${hh===2?"for a couple":"for someone living alone"}, so it only fits very low incomes. If SSI is possible, apply for that first.${citizenNote()}`,
+      why:`State cash help for people 65+ who aren't getting SSI. The gross income limit is $${(EAEDC_INC[hh]||EAEDC_INC[2]).toFixed(2)}/month ${hh===2?"for a couple":"for someone living alone"}, so it only fits very low incomes. If SSI is possible, apply for that first.${A.citizen==="other"?" People with many kinds of lawful status can get it, including some with an application still pending. DTA will ask for the immigration papers.":""}`,
       form:"Apply with the Department of Transitional Assistance (DTA).",forml:"https://www.mass.gov/info-details/emergency-aid-to-the-elderly-disabled-and-children-eaedc",
       docs:["ID","Proof of income","Proof of rent or housing costs","Immigration papers, if not a citizen"],
       where:"Apply online at DTA Connect (signing up online needs an email address you can open right then, for a code) or call the DTA Assistance Line at (877) 382-2363."});
@@ -2212,6 +2275,8 @@ function programs(){
     snap:["incomeSS","incomeOther","citizen"],
     msp:["incomeSS","incomeOther","citizen"],
     ssi:["incomeSS","incomeOther","assets","citizen"],
+    mhcommunity:["incomeSS","incomeOther","assets","citizen"],
+    lis:["incomeSS","incomeOther","citizen"],
     ch115:["incomeSS","incomeOther"],
     utildisc:["incomeSS","incomeOther","hhSize","hhOtherInc"],
     wap:["incomeSS","incomeOther","hhSize","hhOtherInc"],
@@ -2228,7 +2293,9 @@ function programs(){
   out.forEach(p=>{
     if(p.status==="have"||p.status==="refer"||p.status==="no") return;
     const miss=(DEP[p.id]||[]).filter(id=>asked.has(id) && isUnknown(id));
-    if(miss.length){ p.status="maybe"; p.miss=miss; p.why="⚠️ Can't confirm yet — still need: "+miss.map(qLabel).join(", ")+". If that checks out: "+p.why; }
+    if(miss.length){ p.status="maybe"; p.miss=miss; if(miss.includes("incomeSS")||miss.includes("incomeOther")) p.why=p.why.replace("Income and assets look low enough to be worth a hard look. ","").replace("Income looks low enough, but this depends","This also depends").replace("Income looks low enough, but SNAP is","SNAP is").replace("Income (~$0) is under","Income under").replace(", so Health Safety Net has no deductible"," means Health Safety Net has no deductible").replace(" exceeds 10% of income ($0)"," is more than 10% of income").replace("Income qualifies; confirm","Confirm");
+      if(p.id==="ssi" && /^~/.test(p.valTxt)) p.valTxt="up to "+p.valTxt;
+      p.why="⚠️ Can't confirm yet — still need: "+miss.map(qLabel).join(", ")+". If that checks out: "+p.why; }
   });
 
   // ---- "Already receiving" override: don't tell people to apply for what they have ----
@@ -2289,7 +2356,7 @@ function results(){
   // Also show (clearly separated) what the "worth verifying" cards could add if they pan out.
   const maybes=ps.filter(p=>p.status==="maybe");
   const exMaxM=Math.max(0,...maybes.filter(p=>EXEMPT.includes(p.id)).map(p=>p.val||0));
-  const maybeTotal=Math.max(0, maybes.filter(p=>!EXEMPT.includes(p.id)).reduce((s,p)=>s+(p.val||0),0) + Math.max(0, exMaxM-exMax));
+  let maybeTotal=Math.max(0, maybes.filter(p=>!EXEMPT.includes(p.id)).reduce((s,p)=>s+(p.val||0),0) + Math.max(0, exMaxM-exMax));
   const addExtra=maybes.filter(p=>!EXEMPT.includes(p.id) && p.val>0).map(p=>({name:p.name,v:p.val}));
   if(exMaxM>exMax){ const x=maybes.filter(p=>EXEMPT.includes(p.id)).sort((a,b)=>(b.val||0)-(a.val||0))[0]; addExtra.push({name:x.name+(exMax?" (the part above the exemption already counted)":""), v:exMaxM-exMax}); }
   addExtra.sort((a,b)=>b.v-a.v);
@@ -2297,6 +2364,8 @@ function results(){
   const nm=who(A);
 
   const maybeN=ps.filter(p=>p.status==="maybe").length;
+  const incomeUnknown=visible().some(q=>(q.id==="incomeSS"||q.id==="incomeOther") && A[q.id]==="unknown");   // every "worth verifying" amount hangs on it
+  if(incomeUnknown) maybeTotal=0;
   const unknownN=visible().filter(q=>A[q.id]==="unknown").length;
   // Forms callout near the top: the claim packet is far down the page, and older users may never scroll to it.
   const pkHtml=packetCard(ps);
@@ -2320,6 +2389,7 @@ function results(){
       ${total>0 ? `<div class="lbl">in benefits ${nm==="this person"?"they":nm} may be leaving on the table — estimated, if approved for the strong matches</div>`
       /* no strong matches (2026-09-30): "Let's dig in" used to run straight into "in benefits ... leaving on the table" */
       : `<div class="lbl">${maybeTotal>0 ? `Up to ~${money(maybeTotal)}/yr in programs worth verifying for ${whoO}`
+          : maybeN && incomeUnknown ? `${maybeN} program${maybeN>1?"s":""} worth a closer look for ${whoO}. The income answers decide which ones, so there's no dollar estimate yet`
           : maybeN ? `No strong matches yet, but ${maybeN} program${maybeN>1?"s":""} worth a closer look for ${whoO}`
           : `No strong matches for ${whoO} right now`}</div>`}
       ${rvItems.length?`<ol class="rv-list">${rvItems.map(p=>`<li class="rv-item"><a href="#prog-${p.id}"><span class="rv-nm">${p.name}</span><span class="rv-v">${p.valTxt}</span></a></li>`).join("")}</ol>
@@ -2332,6 +2402,7 @@ function results(){
     ${totalDetails(total, maybeTotal, rvItems.filter(p=>p.status==="likely" && p.val>0), rvItems.filter(p=>p.status==="likely" && !(p.val>0)), addExtra, likely.filter(p=>EXEMPT.includes(p.id)).length>1)}
     ${formsReady}
     ${Math.max(num(A.age)||0, A.marital==="married"?(num(A.spouseAge)||0):0)<60 && A.disability!=="yes" ? `<div class="estnote" style="background:#FFF6E0;border-color:#EFD891"><b>Note:</b> most programs here are for people 60 and older (many start at 65). ${nm==="this person"?"They are":nm+" is"} ${num(A.age)||"under 60"}, so only programs with no age requirement are shown as possible matches.</div>`:""}
+    ${A.citizen==="other" ? `<div class="estnote" style="background:#FFF6E0;border-color:#EFD891"><b>Before applying, if ${nm==="this person"?"they":nm} may ask for a green card through a family member or a job:</b> talk to an immigration lawyer or legal aid first. Since September 18, 2026, immigration officers can count income-based benefits such as MassHealth, SNAP, SSI and housing help in that decision (the "public charge" rule). It should not apply to refugees, people granted asylum, U or T visa holders, people applying under the Violence Against Women Act or for Temporary Protected Status, or anyone applying for citizenship. <a href="https://www.mass.gov/doc/the-federal-public-charge-rule-information-for-immigrants/download" target="_blank" rel="noopener">Read the state's guide</a>. For a referral to an immigration lawyer, call the Massachusetts immigrant and refugee help line at <a href="tel:+15082931871">(508) 293-1871</a>.</div>`:""}
     <div class="legend">
       <span><i style="background:var(--green)"></i>Apply now</span>
       <span><i style="background:var(--amber)"></i>Verify / need info</span>
@@ -2475,6 +2546,8 @@ function remembering(){ if(NO_REMEMBER) return false; try{ return localStorage.g
 function saveProgress(){ if(!remembering()) return; try{ localStorage.setItem(SAVE_KEY, JSON.stringify({A, i, PK, ts:Date.now()})); }catch(e){} }
 function forgetProgress(){ if(NO_REMEMBER) return; try{ localStorage.removeItem(SAVE_KEY); }catch(e){} }
 let RESTORED=false;
+(function(){ if(NO_REMEMBER) return; try{ localStorage.setItem("bf_probe","1"); localStorage.removeItem("bf_probe"); }
+  catch(e){ const b=document.getElementById("rememberBox"); if(b){ b.checked=false; b.disabled=true; if(b.nextSibling) b.nextSibling.textContent=" This browser won't let us save answers here, so please finish in one sitting."; } } })();
 (function(){ try{ const sv=JSON.parse(localStorage.getItem(SAVE_KEY)||"null");
   if(sv && sv.A && Object.keys(sv.A).length && remembering() && (Date.now()-(sv.ts||0)) < 1000*60*60*24*120){
     A=sv.A; if(typeof A.town==="string") A.town=plainText(A.town); i=Math.max(0, sv.i||0); if(sv.PK) PK=Object.assign(PK, sv.PK); RESTORED=true; }
