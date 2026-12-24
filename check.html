@@ -334,11 +334,13 @@
     .tool-intro, .tool .bar, .tool .note { max-width: 720px; }
     /* Audit F5 (2026-09-29): #app is empty until check.js renders question 1, so on a slow phone the notes, the phone
        line and the footer painted first and then jumped down (layout shift 0.408, slow 4G + 4x CPU). Reserve the height
-       question 1 takes, measured per width (320:592 390:525 430:504 768:457 1440:801), only while #app is still empty. */
-    #app:empty { min-height: 590px; }
-    @media (min-width: 360px) { #app:empty { min-height: 515px; } }
-    @media (min-width: 480px) { #app:empty { min-height: 455px; } }
-    @media (min-width: 900px) { #app:empty { min-height: 800px; } }
+       question 1 takes, measured per width (320:592 390:525 430:504 768:457 1440:801), only while #app still shows the
+       waiting line (which appears after 2.5 s, so nobody on a normal connection sees it). */
+    #app > .loading { min-height: 590px; margin: 0; padding: 24px 4px; animation: bfwait 0s 2.5s both; }
+    @keyframes bfwait { from { opacity: 0; } to { opacity: 1; } }
+    @media (min-width: 360px) { #app > .loading { min-height: 515px; } }
+    @media (min-width: 480px) { #app > .loading { min-height: 455px; } }
+    @media (min-width: 900px) { #app > .loading { min-height: 800px; } }
     .qwrap { display: grid; grid-template-columns: 1fr; gap: 14px; }
     @media (max-width: 899px) {
       .qwrap { display: flex; flex-direction: column; }
@@ -390,8 +392,17 @@
     .tool .answers li { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px dashed var(--t-line); font-size: 15.5px; }
     .tool .answers .a-q { flex: 0 0 42%; color: var(--t-muted); font-weight: 700; }
     .tool .answers .a-v { flex: 1; color: var(--ink); }
-    .tool .answers .a-edit { appearance: none; border: 1.5px solid var(--pine); background: #fff; color: var(--pine-deep); border-radius: 9px; padding: 6px 12px; font: inherit; font-size: 14.5px; font-weight: 800; cursor: pointer; }
-    @media print { .qnav, .tool .answers .a-edit { display: none !important; } }
+    .tool .answers .a-edit, .tool .gaps .a-edit { appearance: none; border: 1.5px solid var(--pine); background: #fff; color: var(--pine-deep); border-radius: 9px; padding: 6px 12px; font: inherit; font-size: 14.5px; font-weight: 800; cursor: pointer; }
+    .tool .gaps .a-edit { margin: 9px 0 8px; padding: 11px 16px; font-size: 16px; }
+    .tool #gaps { scroll-margin-top: 84px; }
+    .tool .adds { margin: 0 0 18px; border: 1px solid var(--t-line); border-radius: 13px; background: #fff; }
+    .tool .adds summary { cursor: pointer; padding: 13px 16px; font-size: 16px; font-weight: 800; color: var(--pine-deep); }
+    .tool .adds .body { padding: 0 16px 12px; font-size: 16px; line-height: 1.45; }
+    .tool .adds p { margin: 6px 0; max-width: none; }
+    .tool .adds ul { list-style: none; margin: 6px 0 12px; padding: 0; }
+    .tool .adds li { display: flex; justify-content: space-between; gap: 14px; padding: 7px 0; border-top: 1px solid var(--t-line); }
+    body.lg .tool .adds summary, body.lg .tool .adds .body { font-size: 18px; } body.xl .tool .adds summary, body.xl .tool .adds .body { font-size: 21px; }
+    @media print { .qnav, .tool .answers .a-edit, .tool .gaps .a-edit { display: none !important; } }
 
     .check-footer { background: var(--pine-deep); color: #A9C3B5; padding: 26px 0; font-size: .92rem; }
     .check-footer a { color: #fff; }
@@ -451,7 +462,10 @@
 
     <div class="bar" aria-hidden="true"><i id="bar"></i></div>
     <p id="qstatus" class="sr-only" aria-live="polite"></p>
-    <div id="app"></div>
+    <div id="app"><!-- replaced by the first question; only seen when check.js can't run or didn't load -->
+      <noscript><style>#app > .loading { display: none; }</style><p><b>This check needs JavaScript, and it's turned off in this browser.</b> Turn it on and reload the page, or call MassOptions at <a href="tel:+18002434636">(800) 243-4636</a> (weekdays) for the same help by phone, free.</p></noscript>
+      <p class="loading">Loading the first question… If it doesn't appear, check the internet connection and reload the page, or call MassOptions at <a href="tel:+18002434636">(800) 243-4636</a> (weekdays).</p>
+    </div>
     <div class="checkfacts">
       <label class="remember"><input type="checkbox" id="rememberBox" checked> Remember my answers on this device, so I can stop and come back later</label>
       <script>(function(){var b=document.getElementById("rememberBox");try{b.checked=localStorage.getItem("bf_remember")!=="0";}catch(e){b.checked=false;b.disabled=true;}

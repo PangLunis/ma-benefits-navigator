@@ -22,7 +22,43 @@
   function known(x){ return x!=null && x!=="" && x!=="unknown"; }
   function usd(x){ return Math.round(x).toLocaleString("en-US"); }
   function names(form){ return form.getFields().map(f=>f.getName()); }
-  function setText(form, name, val){ if(val==null||val==="") return; try{ form.getTextField(name).setText(String(val)); }catch(e){ /* field absent on this form */ } }
+  // The PDFs use a standard font that only has Western European letters. One letter outside it (Nguyễn, Łukasz, 王)
+  // used to stop the whole form from being made, so letters it can't print are changed to the plain letter, or left
+  // out when there isn't one. What was changed is kept in api.changed so the page can tell the person.
+  const WIN="€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ";
+  const PLAIN={"Ł":"L","ł":"l","Đ":"D","đ":"d","Ħ":"H","ħ":"h","ı":"i","Ŧ":"T","ŧ":"t","Ŋ":"N","ŋ":"n","ĸ":"k","ſ":"s","Ə":"E","ə":"e","ʻ":"'","ʼ":"'","′":"'","″":'"',"‐":"-","‑":"-","‒":"-","―":"-","−":"-"};
+  function winOK(ch){ const c=ch.codePointAt(0); return (c>=0x20&&c<=0x7E)||(c>=0xA1&&c<=0xFF&&c!==0xAD)||WIN.includes(ch); }
+  const changed=[];
+  function plain(v){
+    const src=String(v==null?"":v).normalize("NFC"); let out="", cut=false;
+    for(const ch of src){
+      if(winOK(ch)) out+=ch;
+      else if(/\s/.test(ch)) out+=" ";
+      else{ const b=[...(PLAIN[ch]||ch.normalize("NFKD"))].filter(winOK).join(""); out+=b; if(!/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF\u00AD]/.test(ch)) cut=true; }
+    }
+    out=out.replace(/ {2,}/g," ").trim();
+    if(cut && !changed.some(x=>x.from===src)) changed.push({from:src, to:out});
+    return out;
+  }
+  function setText(form, name, val){ if(val==null||val==="") return; const t=plain(val); if(!t) return; try{ form.getTextField(name).setText(t); }catch(e){ /* field absent on this form */ } }
+  // First / middle / last from one "full legal name" box. Jr., Sr., II-IV stay with the last name, and so do the small
+  // words of a last name (de la Cruz, van der Berg, St. Pierre). "Van" is left as a middle name before a Vietnamese last name.
+  const SUFFIX=/^(jr|sr|ii|iii|iv)\.?$/i, SMALL=new Set(["de","del","della","di","da","das","dos","du","la","las","los","le","van","von","der","den","ter","ten","st","saint","san","santa","bin","ibn","el"]);
+  const VIET=new Set(["nguyen","tran","le","pham","huynh","hoang","phan","vu","vo","dang","bui","do","ho","ngo","duong","ly","truong","dinh","trinh","doan","lam","mai","cao","luu","luong"]);
+  function splitName(full){
+    let s=plain(full).replace(/\s+/g," ").trim(), last="", suffix="";
+    const c=/^([^,]+),\s*(.+)$/.exec(s);
+    if(c && !SUFFIX.test(c[2].trim())){ last=c[1].trim(); s=c[2]; }        // "Cruz, Maria"
+    let p=s.replace(/,/g," ").split(/\s+/).filter(Boolean);
+    while(p.length>1 && SUFFIX.test(p[p.length-1])) suffix=p.pop()+(suffix?" "+suffix:"");
+    if(!last && p.length>1){
+      let k=p.length-1; const low=x=>x.toLowerCase().replace(/\./g,"").normalize("NFD").replace(/[\u0300-\u036f]/g,"");
+      while(k>1 && SMALL.has(low(p[k-1])) && !(low(p[k-1])==="van" && VIET.has(low(p[k])))) k--;
+      last=p.slice(k).join(" "); p=p.slice(0,k);
+    }
+    return { first:p[0]||"", middle:p.slice(1).join(" "), last:last?(suffix?last+" "+suffix:last):"" };
+  }
+  function zip5(z){ const m=/^\s*(\d{5})(?:[-\s]?\d{4})?\s*$/.exec(String(z||"")); return m?m[1]:""; }
   function check(form, name){ try{ form.getCheckBox(name).check(); }catch(e){ console.warn("box", name, e.message); } }
   const MARITAL={single:"Single",married:"Married",widowed:"Widowed",divorced:"Divorced",separated:"Separated"};
   function mdy(iso){ const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso||"")); return m?`${m[2]}/${m[3]}/${m[1]}`:""; }
@@ -202,11 +238,12 @@
     const doc=await PDFLib.PDFDocument.load(bytes);
     const font=await doc.embedFont(PDFLib.StandardFonts.Helvetica);
     const pages=doc.getPages(), H=792, ink=PDFLib.rgb(0.1,0.2,0.55);
-    const put=(pg,text,x,topBaseline,size)=>{ if(!text) return; pages[pg].drawText(String(text),{x, y:H-topBaseline, size:size||11, font, color:ink}); };
-    const parts=String(extra.fullName||"").trim().split(/\s+/).filter(Boolean);
-    if(parts.length>=2){ put(0, parts[parts.length-1], 48, 347); put(0, parts[0], 222, 347); if(parts.length===3) put(0, parts[1].replace(".",""), 381, 347); }
-    else if(parts.length===1) put(0, parts[0], 222, 347);
-    put(0, extra.street, 48, 387);
+    // maxW: long text is printed smaller so it never runs into the next box
+    const put=(pg,text,x,topBaseline,maxW)=>{ const t=plain(text); if(!t) return; let size=11; while(maxW && size>6 && font.widthOfTextAtSize(t,size)>maxW) size-=0.5;
+      pages[pg].drawText(t,{x, y:H-topBaseline, size, font, color:ink}); };
+    const N=splitName(extra.fullName);
+    put(0, N.last, 48, 347, 168); put(0, N.first, 222, 347, 153); put(0, N.middle.replace(/\./g,""), 381, 347, 100);
+    put(0, extra.street, 48, 387, 327);
     const town=townName||A.town;
     if(town) put(0, `${town}, MA ${extra.zip||""}`.trim(), 381, 387);
     put(0, extra.phone, 48, 467);
@@ -217,10 +254,9 @@
   // ---- MassHealth Medicare Savings Programs application (MSP_2026-03) ----
   async function fillMSP(PDFLib, bytes, A, extra, townName){
     const doc=await PDFLib.PDFDocument.load(bytes), form=doc.getForm();
-    const parts=String(extra.fullName||"").trim().split(/\s+/).filter(Boolean);
-    if(parts.length>=2){ setText(form,"You: first name", parts[0]); setText(form,"You: last name", parts[parts.length-1]);
-      if(parts.length===3 && parts[1].replace(".","").length===1) setText(form,"You: middle intial", parts[1].replace(".","")); }
-    else if(parts.length===1){ setText(form,"You: first name", parts[0]); }
+    const N=splitName(extra.fullName);
+    if(N.first){ setText(form,"You: first name", N.first); setText(form,"You: last name", N.last);
+      if(N.middle.replace(".","").length===1) setText(form,"You: middle intial", N.middle.replace(".","")); }
     else if(A.name) setText(form,"You: first name", A.name);
     setText(form,"You: street address", extra.street);
     setText(form,"You: city", townName||A.town);
@@ -238,8 +274,8 @@
     if(A.veteran==="vet"||A.veteran==="spouse") choose(PDFLib, form, "Check Box8", "Yes");
     else if(A.veteran==="no") choose(PDFLib, form, "Check Box8", "No");
     if(A.marital==="married" && extra.spouseName){
-      const sp=String(extra.spouseName).trim().split(/\s+/);
-      if(sp.length>=2){ setText(form,"First name", sp[0]); setText(form,"Last name", sp[sp.length-1]); } else setText(form,"First name", sp[0]);
+      const sp=splitName(extra.spouseName);
+      setText(form,"First name", sp.first); setText(form,"Last name", sp.last);
       setText(form,"Date of birth_2", mdy(extra.spouseDob));
     }
     // Income (gross MONTHLY). Per person: single = all theirs; married = only when the spouse's share was given.
@@ -272,16 +308,16 @@
     // printed - that year's income, tax and assessment aren't the numbers the person gave us for this year.
     const back = year && year < 2025;
     const doc=await PDFLib.PDFDocument.load(bytes), form=doc.getForm();
-    const parts=String(extra.fullName||"").trim().split(/\s+/).filter(Boolean);
-    if(parts.length){
-      setText(form,"First Name", parts[0]);
-      if(parts.length>1) setText(form,"Last Name", parts[parts.length-1]);
-      if(parts.length>2) setText(form,"Middle Initial", parts[1].replace(/[^A-Za-z]/g,"").charAt(0).toUpperCase());
+    const N=splitName(extra.fullName);
+    if(N.first){
+      setText(form,"First Name", N.first);
+      setText(form,"Last Name", N.last);
+      setText(form,"Middle Initial", N.middle.normalize("NFD").replace(/[^A-Za-z]/g,"").charAt(0).toUpperCase());
     }
     setText(form,"Address of Principal Residence in Massachusetts (DO NOT ENTER PO BOX)", extra.street);
     setText(form,"City/Town", townName||A.town);
     setText(form,"State", "MA");
-    if(/^\d{5}$/.test(String(extra.zip||"").trim())) setText(form,"Zip Code", String(extra.zip).trim());
+    setText(form,"Zip Code", zip5(extra.zip));
     const digits=(field, v, max)=>{ if(!known(v)) return; const d=String(Math.round(n(v))); if(d.length<=max && n(v)>0) setText(form, field, d); };
     const own=A.housing==="own", rent=A.housing==="rent";
     // The homeowner/renter radio has a different name and option spelling each year (2023 uses "/Renter").
@@ -323,7 +359,7 @@
     setText(form,"3 Street address Check this box if homeless You must provide a mailing address", extra.street);
     setText(form,"5 City", town);
     setText(form,"6 State", "MA");
-    if(/^\d{5}$/.test(String(extra.zip||"").trim())) setText(form,"7 ZIP code", String(extra.zip).trim());
+    setText(form,"7 ZIP code", zip5(extra.zip));
     if(extra.street) check(form,"Check if same as street address");
     setText(form,"17 Other phone number", extra.phone);
     setText(form,"19. # of people listed on the application", married?"2":"1");
@@ -424,6 +460,6 @@
     return await doc.save();
   }
 
-  const api={ fy, mdy, fill961, fill962, fill963, fill964, fill97, fillCP4, fillSNAP, fillMSP, fillCB, fillSACA2, signMarks, SIGN };
+  const api={ fy, mdy, fill961, fill962, fill963, fill964, fill97, fillCP4, fillSNAP, fillMSP, fillCB, fillSACA2, signMarks, SIGN, plain, changed, splitName };
   if(typeof module!=="undefined" && module.exports) module.exports=api; else global.BFForms=api;
 })(typeof window!=="undefined"?window:globalThis);

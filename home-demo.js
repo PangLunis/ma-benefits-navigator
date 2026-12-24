@@ -1,18 +1,19 @@
 /* Home-page demo of the check (Ryan 2026-09-28: "a looping demo with a sample person"). A made-up example person's answers flow
    into the Benefighter sun, it counts through the programs, and her matches drop out. The matches and total below are what the
-   real check (check.js programs()) returned for exactly these answers on 2026-09-28 — tests/interaction_test.py re-checks that
+   real check (check.js programs()) returned for exactly these answers on 2026-12-24 (2026 and 2027 figures) — tests/interaction_test.py re-checks that
    they still match. Plays only while on screen; reduced-motion visitors see the finished state, still. */
 (function(){
   const el = document.getElementById("hdemo"); if(!el) return;
+  const Y27 = new Date().getFullYear()>=2027;   // the Part B premium (and so the Medicare Savings Program amount) changes on Jan 1
   const SAMPLE = {
     who: "Margaret, 74 — a widowed renter in Worcester on Medicare",
     answers: {name:"Margaret",age:"74",marital:"widowed",filing:"single",dependent:"no",citizen:"citizen",housing:"rent",town:"Worcester",hhSize:"1",
       incomeSS:"22000",incomeOther:"0",pubPension:"no",assets:"4000",medExpenses:"1500",rent:"1300",subsidized:"no",housingCrisis:"no",veteran:"no",
       disability:"no",blind:"no",medicare:"yes",dementia:"no",incomeDrop:"no",adl:"no",already:["none"]},
     chips: ["74 years old","Worcester","Widowed","Rents","$22,000 a year","On Medicare"],
-    outs: [["msp","Medicare Savings Program (pays Part B)","~$2,435+/yr"],["cb","Senior Circuit Breaker Credit","~$1,770/yr"],
-           ["snap","SNAP (Food Assistance)",""],["utildisc","Utility Discount Rate",""],["liheap","Fuel Assistance (HEAP)",""]],
-    total: 6255, programs: 57
+    outs: [["snap","SNAP (Food Assistance)","~$210–$306/mo"],["msp","Medicare Savings Program (pays Part B)",Y27?"~$2,513+/yr":"~$2,435+/yr"],
+           ["cb","Senior Circuit Breaker Credit","~$1,770/yr"],["liheap","Fuel Assistance (HEAP)",""],["lis","Extra Help — Part D Drug Costs",""]],
+    total: Y27?7203:7125, programs: 57
   };
   window.BF_HOME_DEMO = SAMPLE;   // read by the test that keeps this in step with the real check
   const money = n => "$" + Math.round(n).toLocaleString("en-US");
@@ -24,7 +25,7 @@
       <div class="hd-total" style="--k:${SAMPLE.outs.length}">≈ ${money(SAMPLE.total)} a year found</div>
     </div>
     <p class="hd-cap">Example: ${SAMPLE.who}. Her results come from our real check.</p>
-    <p class="sr-only">Animation: a sample person's answers go into the Benefighter check, which finds the Medicare Savings Program, the Senior Circuit Breaker credit, food assistance, a utility discount and fuel assistance — about ${money(SAMPLE.total)} a year.</p>`;
+    <p class="sr-only">Animation: a sample person's answers go into the Benefighter check, which finds food assistance, the Medicare Savings Program, the Senior Circuit Breaker credit, fuel assistance and help with drug costs — about ${money(SAMPLE.total)} a year.</p>`;
   const root = el.querySelector(".hd"), n = root.querySelector(".hd-count b");
   const reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
   if(reduce){ root.classList.add("s1","s3","still"); n.textContent = SAMPLE.programs; return; }
