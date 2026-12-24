@@ -28,13 +28,46 @@ def say(msg):
     LOG.append(msg); print(msg, flush=True)
 
 
-def text_ryan(msg):
+def text_ryan(msg, state=None):
+    """True if it went out. If not, the message waits in the state file and goes first on the next run."""
     if not NOTIFY:
-        say("(no BF_NOTIFY_CMD set - message not sent)"); return
+        say("(no BF_NOTIFY_CMD set - message not sent)"); return False
     try:
-        subprocess.run(NOTIFY, shell=True, input=msg, text=True, timeout=60)
+        r = subprocess.run(NOTIFY, shell=True, input=msg, text=True, timeout=60, capture_output=True)
+        if r.returncode == 0: return True
+        say(f"(could not send text: exit {r.returncode} {(r.stderr or r.stdout).strip()[-200:]})")
     except Exception as e:
         say(f"(could not send text: {e})")
+    if state is not None: state["unsent"] = (state.get("unsent") or []) + [msg]
+    return False
+
+
+def send_waiting(state):
+    for msg in state.pop("unsent", None) or []: text_ryan("(from an earlier run, couldn't be sent then) " + msg, state)
+
+
+def git(*args):
+    """(ok, last line of what it said)"""
+    r = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
+    out = (r.stdout + r.stderr).strip().splitlines()
+    return r.returncode == 0, (out[-1] if out else f"exit {r.returncode}")
+
+
+def publish(msg, branch):
+    """Commit data/medicare and push it. (what happened, problem or "")"""
+    ok, why = git("add", "data/medicare")
+    if not ok: return "", f"git add failed: {why}"
+    if git("diff", "--cached", "--quiet")[0]:
+        say("verified; data identical to what is committed - nothing to commit")
+    else:
+        ok, why = git("commit", "-qm", msg)
+        if not ok: return "", f"the commit failed: {why}"
+    ok, why = git("push", "-q", "origin", branch)
+    if not ok: return "committed on Pang", f"the push to GitHub failed: {why}"
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+    there = subprocess.run(["git", "ls-remote", "origin", f"refs/heads/{branch}"], cwd=ROOT, capture_output=True, text=True).stdout.split()
+    if not head or not there or there[0] != head: return "committed on Pang", f"GitHub's {branch} isn't on the new commit"
+    return "pushed", ""
 
 
 def run(cmd, py=PY):
@@ -81,6 +114,16 @@ def blind_days(state, blind, today):
     return n, tell
 
 
+def overdue(state, year, today):
+    """This year's plans are already on sale but CMS's file still isn't listed after Jan 20 (it came Jan 7-14 in past
+    years): either it's late or it moved and we're looking in the wrong place. Text once, then weekly."""
+    if year != today.year or (today.month, today.day) < (1, 20): return False
+    told = state.get("late_told")
+    if told and (today - datetime.date.fromisoformat(told)).days < 7: return False
+    state["late_told"] = today.isoformat()
+    return True
+
+
 def save(state, today, result):
     state.update(last_run=datetime.datetime.now().isoformat(timespec="seconds"), result=result)
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
@@ -91,29 +134,48 @@ def save(state, today, result):
 
 
 def main():
+    """Whatever goes wrong, it is written down and Ryan hears about it: a crash used to leave only a file in /tmp."""
     today = datetime.date.today()
     try: state = json.load(open(STATE))
     except (OSError, ValueError): state = {}
+    send_waiting(state)
+    try:
+        return check(state, today)
+    except Exception as e:
+        import traceback
+        say(traceback.format_exc())
+        if state.get("crash_told") != type(e).__name__ + today.strftime("%G-%V"):      # once a week per kind
+            state["crash_told"] = type(e).__name__ + today.strftime("%G-%V")
+            text_ryan(f"Medicare data refresh stopped with an error, so today's check didn't happen: {type(e).__name__}: {str(e)[:200]}", state)
+        save(state, today, "CRASHED"); return 4
+
+
+def check(state, today):
     years = years_to_check(today)
     changed_years, blind = [], []
     force = os.environ.get("BF_FORCE_YEAR")              # test hook: treat this year as changed (runs the full pipeline)
     for y in years:
         ch, info = sources_changed(y)
         if force and str(y) == force and ch in (True, False): ch = True
-        if ch == "NOT POSTED": say(f"{y}: not posted yet ({info})"); continue
+        if ch == "NOT POSTED": 
+            say(f"{y}: not posted yet ({info})")
+            if overdue(state, y, today):
+                text_ryan(f"Medicare data refresh: {y} plans are already in effect but CMS still doesn't list the file ({info}). "
+                          "It may be late, or it may have moved. The data we have stays as it is.", state)
+            continue
         if ch == "CANNOT TELL": say(f"{y}: COULD NOT MEASURE ({info})"); blind.append(f"{y}: {info}"); continue
         if ch: changed_years.append(y); say(f"{y}: new CMS files -> {info}")
         else: say(f"{y}: unchanged")
     n, tell = blind_days(state, blind, today)
     if tell:
         text_ryan(f"Medicare data refresh: could not read Medicare's file lists, {n} days in a row. "
-                  "The data we have stays as it is.\n" + "\n".join("- " + b for b in blind))
+                  "The data we have stays as it is.\n" + "\n".join("- " + b for b in blind), state)
     if not changed_years:
         say("nothing to do" if not blind else "could not check")
         save(state, today, "COULD NOT MEASURE" if blind else "NOTHING NEW"); return 3 if blind else 0
     cur = subprocess.run(["git", "branch", "--show-current"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
     if cur != BRANCH:   # runs in its own git worktree that stays on BRANCH; never switch branches under someone's edits
-        text_ryan(f"Medicare data refresh skipped: its worktree is on '{cur}', expected '{BRANCH}'.")
+        text_ryan(f"Medicare data refresh skipped: its worktree is on '{cur}', expected '{BRANCH}'.", state)
         save(state, today, "SKIPPED (wrong branch)"); return 2
     results = {}
     for y in changed_years:
@@ -131,21 +193,19 @@ def main():
     if bad:
         subprocess.run(["git", "checkout", "-q", "--", "data/medicare"], cwd=ROOT)     # keep the previous, verified data
         subprocess.run(["git", "clean", "-fdq", "data/medicare"], cwd=ROOT)
+    done, problem = "", ""
     if ok and not bad:
-        subprocess.run(["git", "add", "data/medicare"], cwd=ROOT)
-        if not subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=ROOT).returncode:
-            say("verified; data identical to what is committed - nothing to commit")
-        else:
-          subprocess.run(["git", "commit", "-qm", f"Medicare data refresh {', '.join(map(str, ok))} (verified vs Plan Finder)"], cwd=ROOT)
-          subprocess.run(["git", "push", "-q", "origin", BRANCH], cwd=ROOT)
+        done, problem = publish(f"Medicare data refresh {', '.join(map(str, ok))} (verified vs Plan Finder)", BRANCH)
+        if problem: say(problem)
     lines = [f"Medicare data refresh ({today}):"] + [f"- {y}: {s}" for y, s in results.items()]
     if bad: lines.append("Nothing was published; the site keeps the last verified data.")
+    elif problem: lines.append(f"The data passed its checks but is NOT {'live' if PUBLISH else 'saved to GitHub'}: {problem}.")
     elif not PUBLISH: lines.append(f"Saved to the {BRANCH} branch (not live until launch).")
     else: lines.append("Live on benefighter.com.")
-    if 2027 in ok and not PUBLISH: lines.append("2027 plan data is in and matches Medicare's Plan Finder — ready to launch when you say.")
-    text_ryan("\n".join(lines))
-    save(state, today, "FAIL" if bad else "PASS")
-    return 1 if bad else 0
+    if 2027 in ok and not bad and not problem and not PUBLISH: lines.append("2027 plan data is in and matches Medicare's Plan Finder — ready to launch when you say.")
+    text_ryan("\n".join(lines), state)
+    save(state, today, "FAIL" if bad else "NOT SAVED" if problem else "PASS")
+    return 1 if bad or problem else 0
 
 
 if __name__ == "__main__":

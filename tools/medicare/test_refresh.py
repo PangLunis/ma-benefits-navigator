@@ -53,6 +53,47 @@ class Refresh(unittest.TestCase):
         self.assertEqual(told, [3, 10])
         self.assertEqual(refresh.blind_days(st, [], D(2027, 1, 20)), (0, False)); self.assertEqual(st, {})
 
+    def test_late_file_text_after_jan_20_then_weekly(self):
+        st = {}; days = [D(2027, 1, 1) + datetime.timedelta(days=i) for i in range(40)]
+        self.assertEqual([d.day for d in days if refresh.overdue(st, 2027, d)], [20, 27, 3])
+        self.assertFalse(refresh.overdue({}, 2028, D(2027, 2, 1)))          # next year's file isn't due yet
+    def test_a_text_that_did_not_go_out_is_kept_and_sent_next_time(self):
+        keep = refresh.NOTIFY; st = {}
+        try:
+            refresh.NOTIFY = "exit 4"
+            self.assertFalse(refresh.text_ryan("hello", st)); self.assertEqual(st["unsent"], ["hello"])
+            refresh.NOTIFY = "cat >/dev/null"
+            refresh.send_waiting(st); self.assertNotIn("unsent", st)
+        finally: refresh.NOTIFY = keep
+    def test_crash_is_reported(self):
+        import json, tempfile
+        keep = refresh.STATE, refresh.RUNLOG, refresh.NOTIFY, refresh.check
+        with tempfile.TemporaryDirectory() as t:
+            refresh.STATE, refresh.RUNLOG, refresh.NOTIFY = t + "/s.json", t + "/r.log", f"cat >> {t}/texts"
+            refresh.check = lambda *a: 1 / 0
+            try: self.assertEqual([refresh.main(), refresh.main()], [4, 4])
+            finally: refresh.STATE, refresh.RUNLOG, refresh.NOTIFY, refresh.check = keep
+            self.assertEqual(json.load(open(t + "/s.json"))["result"], "CRASHED")
+            self.assertEqual(open(t + "/texts").read().count("stopped with an error"), 1)
+
+
+class Publish(unittest.TestCase):
+    """against a throwaway repository, never the real one"""
+    def setUp(self):
+        import subprocess, tempfile
+        self.t = tempfile.TemporaryDirectory(); self.sh = lambda c: subprocess.run(c, shell=True, cwd=self.t.name, check=True, capture_output=True)
+        self.sh("git init -q --bare far.git; git init -q -b b near; cd near; git config user.email t@example.com; git config user.name t; "
+                "mkdir -p data/medicare; echo 1 > data/medicare/a; git add .; git commit -qm 1; git remote add origin ../far.git; git push -q origin b; echo 2 > data/medicare/a")
+        self.keep, refresh.ROOT = refresh.ROOT, self.t.name + "/near"
+    def tearDown(self): refresh.ROOT = self.keep; self.t.cleanup()
+    def test_good(self): self.assertEqual(refresh.publish("m", "b"), ("pushed", ""))
+    def test_push_refused_is_not_called_saved(self):
+        self.sh("cd near; git remote set-url origin ../nowhere.git")
+        done, why = refresh.publish("m", "b"); self.assertEqual(done, "committed on Pang"); self.assertIn("push", why)
+    def test_commit_refused(self):
+        self.sh("cd near; printf '#!/bin/sh\\nexit 1\\n' > .git/hooks/pre-commit; chmod +x .git/hooks/pre-commit")
+        done, why = refresh.publish("m", "b"); self.assertEqual(done, ""); self.assertIn("commit failed", why)
+
 
 if __name__ == "__main__":
     unittest.main()
