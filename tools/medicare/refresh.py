@@ -19,6 +19,8 @@ PW_PY = os.environ.get("BF_PLAYWRIGHT_PY", sys.executable)        # a Python tha
 NOTIFY = os.environ.get("BF_NOTIFY_CMD", "")                      # command that texts the owner; message on stdin
 PUBLISH = os.path.exists(os.path.join(ROOT, "tools", "medicare", "PUBLISH"))   # touch this file at launch
 BRANCH = "main" if PUBLISH else "medicare-2027"
+STATE = os.path.join(ROOT, ".cache", "medicare", "refresh_state.json")
+RUNLOG = os.path.join(ROOT, ".cache", "medicare", "refresh.log")
 LOG = []
 
 
@@ -44,34 +46,75 @@ def run(cmd, py=PY):
 
 
 def sources_changed(year):
+    """(True/False, sources) | ("NOT POSTED", why) | ("CANNOT TELL", why)"""
     ix = os.path.join(ROOT, "data", "medicare", "index.json")
     old = (json.load(open(ix))["years"].get(str(year), {}) if os.path.exists(ix) else {}).get("sources", {})
     sys.path.insert(0, os.path.join(ROOT, "tools", "medicare"))
     import build
     try:
         lurl, _ = build.landscape_url(year); surl = build.spuf_url(year)
-    except SystemExit as e:
-        return None, str(e)                 # not posted yet
+    except build.CannotTell as e:
+        return "CANNOT TELL", str(e)
+    except build.NotPosted as e:
+        if old:                                  # we built this year from those files once, so they were posted
+            return "CANNOT TELL", f"{e} - but this year's data was built from it before"
+        return "NOT POSTED", str(e)
     new = {"landscape": lurl, "spuf": surl}
     return (new["landscape"] != old.get("landscape") or new["spuf"] != old.get("spuf")), new
 
 
+def years_to_check(today):
+    """This year's plans stop mattering once open enrollment closes (Dec 7); after that only next year's do."""
+    return [today.year + 1] if (today.month, today.day) > (12, 7) else [today.year, today.year + 1]
+
+
+def blind_days(state, blind, today):
+    """How many days in a row the CMS lists couldn't be read; says whether to text Ryan (day 3, then weekly)."""
+    if not blind:
+        state.pop("blind_since", None); state.pop("blind_told", None)
+        return 0, False
+    since = datetime.date.fromisoformat(state.setdefault("blind_since", today.isoformat()))
+    n = (today - since).days + 1
+    told = state.get("blind_told")
+    tell = n >= 3 and (not told or (today - datetime.date.fromisoformat(told)).days >= 7)
+    if tell: state["blind_told"] = today.isoformat()
+    return n, tell
+
+
+def save(state, today, result):
+    state.update(last_run=datetime.datetime.now().isoformat(timespec="seconds"), result=result)
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    tmp = STATE + ".new"
+    json.dump(state, open(tmp, "w"), indent=1); os.replace(tmp, STATE)
+    with open(RUNLOG, "a") as f:                 # /tmp is emptied at every restart, so the history lives here
+        f.write(f"== {state['last_run']} {result}\n" + "\n".join(LOG) + "\n")
+
+
 def main():
     today = datetime.date.today()
-    years = [today.year, today.year + 1]
-    changed_years = []
+    try: state = json.load(open(STATE))
+    except (OSError, ValueError): state = {}
+    years = years_to_check(today)
+    changed_years, blind = [], []
     force = os.environ.get("BF_FORCE_YEAR")              # test hook: treat this year as changed (runs the full pipeline)
     for y in years:
         ch, info = sources_changed(y)
-        if force and str(y) == force and ch is not None: ch = True
-        if ch is None: say(f"{y}: not posted yet ({info})"); continue
+        if force and str(y) == force and ch in (True, False): ch = True
+        if ch == "NOT POSTED": say(f"{y}: not posted yet ({info})"); continue
+        if ch == "CANNOT TELL": say(f"{y}: COULD NOT MEASURE ({info})"); blind.append(f"{y}: {info}"); continue
         if ch: changed_years.append(y); say(f"{y}: new CMS files -> {info}")
         else: say(f"{y}: unchanged")
+    n, tell = blind_days(state, blind, today)
+    if tell:
+        text_ryan(f"Medicare data refresh: could not read Medicare's file lists, {n} days in a row. "
+                  "The data we have stays as it is.\n" + "\n".join("- " + b for b in blind))
     if not changed_years:
-        say("nothing to do"); return 0
+        say("nothing to do" if not blind else "could not check")
+        save(state, today, "COULD NOT MEASURE" if blind else "NOTHING NEW"); return 3 if blind else 0
     cur = subprocess.run(["git", "branch", "--show-current"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
     if cur != BRANCH:   # runs in its own git worktree that stays on BRANCH; never switch branches under someone's edits
-        text_ryan(f"Medicare data refresh skipped: its worktree is on '{cur}', expected '{BRANCH}'."); return 2
+        text_ryan(f"Medicare data refresh skipped: its worktree is on '{cur}', expected '{BRANCH}'.")
+        save(state, today, "SKIPPED (wrong branch)"); return 2
     results = {}
     for y in changed_years:
         st = "PASS"
@@ -101,6 +144,7 @@ def main():
     else: lines.append("Live on benefighter.com.")
     if 2027 in ok and not PUBLISH: lines.append("2027 plan data is in and matches Medicare's Plan Finder — ready to launch when you say.")
     text_ryan("\n".join(lines))
+    save(state, today, "FAIL" if bad else "PASS")
     return 1 if bad else 0
 
 

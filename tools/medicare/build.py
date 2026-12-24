@@ -83,24 +83,64 @@ def money(s):
 
 
 # ------------------------------------------------------------------ source discovery
-def landscape_url(year):
-    html = get("https://www.cms.gov/medicare/coverage/prescription-drug-coverage").decode("utf-8", "replace")
-    hits = sorted(set(re.findall(rf'/files/zip/cy{year}-landscape-(\d{{6}})\.zip', html)))
+class NotPosted(SystemExit):
+    """CMS's list was read and understood, and this year's file isn't on it yet."""
+
+
+class CannotTell(SystemExit):
+    """The list couldn't be read, or it no longer looks like the one this was written for. Never "not posted"."""
+
+
+SPUF_TITLE = "Quarterly Prescription Drug Plan Formulary"
+
+
+def pick_landscape(html, year):
+    every = set(re.findall(r'/files/zip/cy(\d{4})-landscape-(\d{6})\.zip', html))
+    if not every:
+        raise CannotTell("the CMS page lists no landscape file for any year - its layout has probably changed")
+    hits = sorted(stamp for y, stamp in every if y == str(year))
     if not hits:
-        raise SystemExit(f"CY{year} landscape file is not posted on the CMS page yet")
+        raise NotPosted(f"CY{year} landscape file is not posted on the CMS page yet")
     return f"https://www.cms.gov/files/zip/cy{year}-landscape-{hits[-1]}.zip", hits[-1]
 
 
+def pick_spuf(catalog, year):
+    """Newest SPUF_<year>_ file in the data.cms.gov catalog.
+
+    Every quarter is its own dataset ("... : 2026-09-01"), 31 of them on 2026-12-24. The first version of this read
+    only the first one (2019) and so answered "not posted yet" for every year, every day, from October on."""
+    urls = [x.get("downloadURL") or "" for ds in catalog.get("dataset", [])
+            if ds.get("title", "").startswith(SPUF_TITLE) for x in ds.get("distribution", [])]
+    named = [(m.group(1), m.group(2), u) for u in urls for m in [re.search(r"SPUF_(\d{4})_(\d{8})", u)] if m]
+    if not named:
+        raise CannotTell("no quarterly SPUF file for any year in the data.cms.gov catalog - its layout has probably changed")
+    if not any(int(y) >= year - 1 for y, _, _ in named):
+        raise CannotTell(f"the newest SPUF plan year in the catalog is {max(named)[0]}, too old to be the whole list")
+    mine = sorted((stamp, u) for y, stamp, u in named if y == str(year))
+    if not mine:
+        raise NotPosted(f"no SPUF_{year} quarterly file on data.cms.gov yet")
+    return mine[-1][1]
+
+
+def _read(url):
+    try:
+        return get(url)
+    except Exception as e:                       # network, HTTP error, timeout: our trouble, not "not posted"
+        raise CannotTell(f"could not read {url}: {type(e).__name__}: {str(e)[:120]}")
+
+
+def landscape_url(year):
+    html = _read("https://www.cms.gov/medicare/coverage/prescription-drug-coverage").decode("utf-8", "replace")
+    return pick_landscape(html, year)
+
+
 def spuf_url(year):
-    d = json.loads(get("https://data.cms.gov/data.json"))
-    for ds in d["dataset"]:
-        if ds.get("title", "").startswith("Quarterly Prescription Drug Plan Formulary"):
-            dists = [x for x in ds.get("distribution", []) if f"SPUF_{year}_" in (x.get("downloadURL") or "")]
-            if not dists:
-                raise SystemExit(f"no SPUF_{year} quarterly file on data.cms.gov yet")
-            dists.sort(key=lambda x: x["downloadURL"])
-            return dists[-1]["downloadURL"]
-    raise SystemExit("quarterly SPUF dataset not found in data.cms.gov catalog")
+    raw = _read("https://data.cms.gov/data.json")
+    try:
+        catalog = json.loads(raw)
+    except ValueError as e:
+        raise CannotTell(f"data.cms.gov catalog is not readable JSON: {str(e)[:80]}")
+    return pick_spuf(catalog, year)
 
 
 # ------------------------------------------------------------------ parsers
