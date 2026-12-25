@@ -418,12 +418,24 @@ function townNear(s){
   const best=Math.min(...hits.map(h=>h.e));
   return hits.filter(h=>h.e<=best+.5).sort((a,b)=>a.e-b.e||a.n.localeCompare(b.n)).slice(0,3).map(h=>h.n);
 }
-try{
-  fetch("data/towns.json").then(r=>r.ok?r.json():null).then(d=>{
-    if(d&&d.towns){ TOWNS=d.towns; AGENCIES=d.agencies||{}; TOWN_IDX=null; }
-  }).catch(()=>{});
-  fetch("data/hud_limits.json").then(r=>r.ok?r.json():null).then(d=>{ if(d&&d.towns) HUD=d.towns; }).catch(()=>{});
-}catch(e){}
+let TOWNS_FAILED = false, DRAWN_EARLY = false;   // DRAWN_EARLY: the results on screen were made before the town data came
+const getData = u => fetch(u).then(r=>r.ok?r.json():null).catch(()=>null);
+// Settles when both files are in, or have failed. Saved answers open the results before that (every reload, a new tab,
+// a person saved in the app), and those results used to stay: "We couldn't match Ashland", no town office, one form short
+// (found 2026-12-24). So when the data comes, the results are drawn again in the same place.
+const DATA_READY = (()=>{ try{ return Promise.all([
+  getData("data/towns.json").then(d=>{ if(d&&d.towns){ TOWNS=d.towns; AGENCIES=d.agencies||{}; TOWN_IDX=null; } else TOWNS_FAILED=true; }),
+  getData("data/hud_limits.json").then(d=>{ if(d&&d.towns) HUD=d.towns; })
+]).then(redrawWithTown, ()=>{}); }catch(e){ TOWNS_FAILED=true; return Promise.resolve(); } })();
+function redrawWithTown(){
+  const app=document.getElementById("app"); if(!DRAWN_EARLY || !app || !app.querySelector(".headline")) return;
+  const ae=document.activeElement;   // someone is already typing, or in the form questions: wait until they're done
+  if((ae && app.contains(ae) && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) || document.querySelector('[role="dialog"]')){ setTimeout(redrawWithTown, 700); return; }
+  const y=window.scrollY, was=[...app.querySelectorAll("details")].filter(d=>d.open).map(d=>(d.querySelector("summary")||d).textContent);
+  results();
+  app.querySelectorAll("details").forEach(d=>{ if(was.includes((d.querySelector("summary")||d).textContent)) d.open=true; });
+  window.scrollTo({top:y, left:0, behavior:"instant"});
+}
 function agencyHTML(ids, nbhd){
   let list=(Array.isArray(ids)?ids:[ids]).map(i=>AGENCIES[i]).filter(Boolean);
   // Boston has 3 home-care agencies split by neighborhood: if we know the neighborhood, show just that one.
@@ -466,6 +478,7 @@ function townTaxRows(t, ps){
 function townCard(ps){
   const t=townLookup(A.town);
   if(!A.town) return "";
+  if(!TOWNS) return `<div class="towncard"><h3>📍 Your town</h3><p>${TOWNS_FAILED?"The town details didn't load. Check the internet connection, then reload this page. The answers are still here.":"Loading the town details…"}</p></div>`;
   if(!t) return `<div class="towncard"><h3>📍 Your town</h3><p>We couldn't match "${String(A.town).replace(/[<>&"]/g,"")}" to one of Massachusetts' 351 cities and towns, so we can't show town-specific details. If it's a village or neighborhood, tap <b>Change</b> next to "Town" below and pick the town it's part of.</p></div>`;
   const rows=townTaxRows(t, ps);
   const svc=[];
@@ -846,16 +859,16 @@ function packetCard(ps){
   const cbProg=(ps||[]).find(x=>x.id==="cb");
   if(open("cb") && (A.housing==="own"||A.housing==="rent") && cbProg && cbProg.prevOver) forms.push(`<div class="pk-form"><p class="pk-note"><b>Circuit Breaker (Schedule CB):</b> under the ${CB_YEAR} limits but over the ${CB_PREV.year} ones, so this is for the ${CB_YEAR} return (filed in ${CB_YEAR+1}). There's no pre-filled form for that year here yet: use the ${CB_YEAR} Schedule CB with that return. Free help: AARP Tax-Aide or the Council on Aging.</p></div>`);
   else if(open("cb") && (A.housing==="own"||A.housing==="rent")) forms.push(`<div class="pk-form"><button type="button" class="btn prim pk-dl" data-form="cb">⬇ Circuit Breaker tax credit (Schedule CB, 2025) — pre-filled</button>
-    <p class="pk-note">This is the form for ${CB_PREV.year}, when the most was ${money(CB_PREV.max)}. The ${money(CB_MAX)} above is for the ${CB_YEAR} return, filed in ${CB_YEAR+1}. Printed in: name, address, ${A.housing==="own"?"homeowner, assessed value, Social Security and property tax":"renter, Social Security and rent"}. Still to add: Social Security number, lines 3, 5, 6 and 8 (they come from the tax return)${A.housing==="own"?", half of water and sewer bills (line 13)":", the landlord's name and address"}, and the math on the lines after that. File it <b>with the Massachusetts Form 1 tax return for 2025</b> — even if ${who(A)==="this person"?"they don't":who(A)+" doesn't"} normally file. Free help: AARP Tax-Aide or the Council on Aging. Missed years can be claimed up to 3 years back, each with that year's Schedule CB.</p></div>`);
+    <p class="pk-note">This is the form for ${CB_PREV.year}, when the most was ${money(CB_PREV.max)}. The ${money(CB_MAX)} above is for the ${CB_YEAR} return, filed in ${CB_YEAR+1}. Printed in: name, address, ${A.housing==="own"?"homeowner, assessed value, Social Security and property tax":"renter, Social Security and rent"}. Still to add: Social Security number, lines 3, 5, 6 and 8 (they come from the tax return)${A.housing==="own"?", half of water and sewer bills (line 13)":", the landlord's name and address"}, and the math on the lines after that. The numbers printed in are today's answers, so check them against the ${CB_PREV.year} records first. File it <b>with the Massachusetts Form 1 tax return for 2025</b> — even if ${who(A)==="this person"?"they don't":who(A)+" doesn't"} normally file. Free help: AARP Tax-Aide or the Council on Aging. Missed years can be claimed up to 3 years back, each with that year's Schedule CB.</p></div>`);
   // MassHealth senior application: for 65+ who need MassHealth in-home care, or Health Safety Net above the
   // Medicare Savings income limit (the MSP application covers HSN below it).
   if(num(A.age)>=65 && (open("mhcommunity") || (open("hsn") && !mspForm))) forms.push(`<div class="pk-form"><button type="button" class="btn prim pk-dl" data-form="saca2">⬇ MassHealth senior application (SACA-2) — pre-filled</button>
     <p class="pk-note">Covers MassHealth and the Health Safety Net. Printed in: name, birth date, address, phone, marriage and spouse, citizenship, own or rent, ${A.marital==="married"?"":"income by type, "}savings, and Medicare. Still to add: Social Security number, the optional background questions, ${A.marital==="married"?"each spouse's income (fill in the spouse's share in Step 1 above and it's split between you automatically), ":""}the details of each bank account, and signatures on page 24. It's a long form — a free SHINE counselor or the local Council on Aging can help. Mail to MassHealth Enrollment Center, PO Box 290794, Charlestown, MA 02129-0214, or fax (617) 887-8799.</p></div>`);
-  // Missed years: Schedule CB can be claimed up to 3 years after that year's filing deadline, so in 2026 the
-  // 2024 and 2023 credits are still open. Offer only years in which someone (either spouse, if married) was 65+.
+  // Missed years: Schedule CB can be claimed up to 3 years after that year's filing deadline, so the 2023 credit
+  // (due April 2024) is open until April 2027 and the 2024 one until April 2028. Offer only years in which someone (either spouse, if married) was 65+.
   if(open("cb") && (A.housing==="own"||A.housing==="rent")){
     const nowY=new Date().getFullYear(), older=Math.max(num(A.age)||0, A.marital==="married"?(num(A.spouseAge)||0):0);
-    const yrs=[2024,2023].filter(y=>older-(nowY-y)>=65 && nowY-y<=3);
+    const yrs=[2024,2023].filter(y=>older-(nowY-y)>=65 && new Date()<new Date(y+4,3,16));
     if(yrs.length) forms.push(`<div class="pk-form"><div class="pk-h2" style="margin:0 0 6px">Missed years? Claim them too</div>
       ${yrs.map(y=>`<button type="button" class="btn ghost pk-dl" style="white-space:normal;width:100%;margin:0 0 8px" data-form="cb${y}">⬇ ${y} Schedule CB (name &amp; address filled in)</button>`).join("")}
       <p class="pk-note">If ${who(A)==="this person"?"they":who(A)} qualified in ${yrs.join(" or ")} but didn't claim it, each year can still be claimed with that year's Schedule CB and that year's Massachusetts tax return (an amended one if a return was already filed). Only the name, address and ${A.housing==="own"?"homeowner":"renter"} box are printed in: fill in that year's income, ${A.housing==="own"?"property tax and assessed value":"and rent"} from that year's records. ${yrs.includes(2023)?"<b>The 2023 claim has to be filed by April 2027</b> — 3 years after that year's tax deadline.":""}</p></div>`);
@@ -1146,6 +1159,7 @@ function render(){
   if(editMode && !isLast){ inner += `<button class="btn backres" id="backres">Done changing — back to my results</button>`; }
   inner += `</div></div></div>`;
   if(RESTORED){ inner = `<div class="restored">✓ We brought back your answers from last time. <button type="button" id="freshBtn">Start fresh</button></div>` + inner; RESTORED=false; }
+  else if(EXPIRED){ inner = `<div class="restored">The answers saved here were more than 4 months old, so we cleared them. Rules and amounts change, so please answer again.</div>` + inner; EXPIRED=false; }
   app.innerHTML = inner;
   const fb=document.getElementById("freshBtn"); if(fb) fb.onclick=startFresh;
   wireNav(vis);
@@ -1241,6 +1255,8 @@ function numberProblem(q,v){   // "" when fine, else the sentence to show
   const n=typedNumber(v), lim=NUM_RANGE[q.id]||{lo:0,hi:1e8};
   if(n===null) return q.type==="currency" ? "Type just the dollar amount in numbers, like 1500." : (lim.msg || "Type just the number.");
   const per=q.period ? (A[q.id+"_per"]||q.period) : null, y=per==="mo"?n*12:n;
+  if((q.id==="age"||q.id==="spouseAge") && n%1===0){ const old=new Date().getFullYear()-n;
+    if(old>=18 && old<=115) return `That looks like a birth year. Someone born in ${n} is ${old-1} or ${old}: type the age.`; }
   if((lim.whole && n%1) || y<lim.lo || y>lim.hi) return typeof lim.msg==="function" ? lim.msg(per) : (lim.msg||LOOKS_HIGH);
   return "";
 }
@@ -1490,7 +1506,11 @@ function programs(){
     }
     const s = homeInc<=lim?(A.alRes==="yes"?"maybe":"likely"):"no";   // no eligibility above 60% of state median income
     out.push(fa(s, s==="no"?`Household income (~${money(homeInc)}) is above the ~${money(lim)} limit for a household of ${homeHH} (60% of state median income).`:`Household income under the ~${money(lim)} limit for a household of ${homeHH} — heating help.${A.alRes==="yes"?" In assisted living the heat is usually part of the monthly fee, so ask the local agency whether this residence counts before applying.":renter?" Renters qualify even if heat is included in rent.":""}`));
-    function fa(s,w){return {id:"liheap",name:"Fuel Assistance (HEAP)",status:s,val:s==="no"?0:400,valTxt:s==="no"?"—":"~$200–$600+/winter (depends on funding)",why:w,
+    // Massachusetts FY2027 HEAP state plan, 17.3: "only United States Citizens or Qualified Aliens are eligible"; the benefit is prorated by
+    // household members' status. "Qualified" (8 U.S.C. 1641) includes refugees, asylees and green cards, so "other" can be either.
+    function fa(s,w){ const other=!citizenOK();
+      if(other && s!=="no"){ s="maybe"; w+=" Fuel Assistance is for citizens and people with certain immigration statuses, such as refugees, asylees and green-card holders. If only some people in the home qualify, the household can still apply and get part of the help."; }
+      return {id:"liheap",name:"Fuel Assistance (HEAP)",status:s,val:s==="no"||other?0:400,valTxt:s==="no"?"—":other?"depends on immigration status":"~$200–$600+/winter (depends on funding)",why:w,
       form:"Application through your local Community Action agency.",forml:"https://www.mass.gov/how-to/apply-for-home-energy-assistance-heap",
       docs:["Last 4 weeks of income (all sources)","Most recent heating + electric bill","Lease or mortgage statement"],
       where:"Applications open October 1; help covers Nov 1–Apr 30; re-apply every year. "+heapAgency()+" Also unlocks utility discount rates. Good to know: utilities can't shut off heating service for financial hardship Nov 15–Mar 15, and if everyone in the home is 65+, gas/electric can't be shut off without the DPU's written approval — tell the utility that everyone is 65+ (DPU consumer line: 877-886-5066)."};}
@@ -1548,11 +1568,13 @@ function programs(){
   })();
 
   // 8. Medicare Savings Program (MA Buy-In) — no asset test in MA
+  let msp1=null;   // the MassHealth 65+ card below adds "one form covers both" to this one
   if(A.medicare==="yes"){
     const lim=MSP_INC[hh]||MSP_INC[2];
     const qmb = MSP_QMB[hh]||MSP_QMB[2];
     let s = inc<=lim?"likely":(inc<=lim+240?"maybe":"no");   // "maybe" only within the $20/mo general income disregard of the line
-    let mw = s==="no"?`Income above the ~${money(lim)} limit (225% of poverty) for a household of ${hh}; a free SHINE counselor can double-check.`:`Massachusetts covers incomes up to ~${money(lim)} for a household of ${hh} with NO asset test — it pays the Part B premium (~$${Math.round(PARTB)}/mo).${inc<=qmb?` At this income (under ~${money(qmb)}) the QMB level can also cover Medicare deductibles and coinsurance.`:""} High-value, often missed.${citizenNote()}`;
+    let mw = s==="maybe"?`Income is just over the ~${money(lim)} limit for a household of ${hh}, but MassHealth doesn't count $20 a month of it, so it can still be approved. There's NO savings limit, and it pays the Part B premium (~$${Math.round(PARTB)}/mo).${citizenNote()}`
+      :s==="no"?`Income above the ~${money(lim)} limit (225% of poverty) for a household of ${hh}; a free SHINE counselor can double-check.`:`Massachusetts covers incomes up to ~${money(lim)} for a household of ${hh} with NO asset test — it pays the Part B premium (~$${Math.round(PARTB)}/mo).${inc<=qmb?` At this income (under ~${money(qmb)}) the QMB level can also cover Medicare deductibles and coinsurance.`:""} High-value, often missed.${citizenNote()}`;
     const other=!citizenOK();
     if(other && s!=="no"){ s="maybe"; mw="Income looks low enough, but this depends on the exact immigration status. Cuban and Haitian entrants, and people from Micronesia, the Marshall Islands or Palau, can get it. Since October 1, 2026, most people with another status can't until they have a green card. A SHINE counselor can check for free."; }
     out.push({id:"msp",name:"Medicare Savings Program (pays Part B)",status:s,val:s==="no"||other?0:Math.round(PARTB*12),valTxt:s==="no"?"—":other?"depends on immigration status":`~${money(PARTB*12)}+/yr`,
@@ -1562,6 +1584,7 @@ function programs(){
       where:"Apply through MassHealth or get free help from a SHINE counselor (1-800-243-4636). Approval also triggers federal Extra Help for drug costs."});
     // Extra Help flag
     if(s!=="no"){
+      msp1=out[out.length-1];
       out.push({id:"lis",name:"Extra Help — Part D Drug Costs",status:s,val:0,valTxt:"lower drug copays",
         why:"Qualifying for the Medicare Savings Program automatically grants Extra Help (lower drug copays).",
         form:"Automatic with MSP, or apply via SSA.",forml:"https://www.ssa.gov/medicare/part-d-extra-help",
@@ -1572,7 +1595,7 @@ function programs(){
     // Medicare Part B at any point in the year, without paying any financial penalties for signing up late".
     const job = A.healthCov==="employer";
     out.push({id:"msp",name:"Medicare, with help paying for it (Medicare Savings Program)",status:"maybe",val:0,valTxt:"can pay the Part B premium",
-      why:`Most people can get Medicare at 65, and ${who(A)} isn't on it yet. ${job?"With insurance from a job they or their spouse still work at, they may be able to wait without a penalty; it's worth signing up before that job ends. Retiree insurance and COBRA don't count for this. ":""}With income under ~${money(MSP_INC[hh]||MSP_INC[2])}, Massachusetts can pay the Part B premium (~$${Math.round(PARTB)}/mo), whatever their savings. Once approved, people with Medicare can add Part B at any time of year with no late penalty.${citizenNote()}`,
+      why:`Most people can get Medicare at 65, and ${who(A)} isn't on it yet. ${job?"With insurance from a job they or their spouse still work at, they may be able to wait without a penalty; it's worth signing up before that job ends. Retiree insurance and COBRA don't count for this. ":""}With income under ~${money(MSP_INC[hh]||MSP_INC[2])}, Massachusetts can pay the Part B premium (~$${Math.round(PARTB)}/mo), whatever their savings. Once approved, people with Medicare can add Part B at any time of year with no late penalty.${A.citizen==="qualified"?" With a green card, they need 5 years in a row living in the U.S. to sign up for Part B, unless they already get free Part A through work.":""}`,
       form:"Sign up for Medicare with Social Security first, then send the Medicare Savings Program form.",forml:"https://www.mass.gov/info-details/get-help-paying-medicare-costs",
       docs:["Proof of age and citizenship or immigration status","Proof of income","Any current health insurance card"],
       where:"Social Security: ssa.gov/medicare or 1-800-772-1213. Free help with both steps: a SHINE counselor, 1-800-243-4636."});
@@ -1591,7 +1614,7 @@ function programs(){
     let st, why;
     if(nwKnown && nw > VA_NETWORTH){ st="no"; why=`VA's net-worth limit is $${VA_NETWORTH.toLocaleString()} (assets + a year of income); this household is at ~${money(nw)}. Transfers in the 3 years before applying can also trigger a penalty.`; }
     else if(!wt){ st="maybe"; why=`Big benefit IF the service included a wartime period (90 days active, 1 day wartime) — confirm the dates. Also needs net worth (assets + income) under $${VA_NETWORTH.toLocaleString()}.`; }
-    else if(est>0){ st="likely"; why=`Wartime ${A.veteran==="spouse"?"veteran's surviving spouse":"veteran"} who needs help with daily activities, under the $${VA_NETWORTH.toLocaleString()} net-worth limit. VA pays the gap between income and ~${money(mapr)}/yr; after counting income, that's roughly ${money(est)}/yr — more if care costs are high (they reduce countable income).`; }
+    else if(est>0){ st="likely"; why=`Wartime ${A.veteran==="spouse"?"veteran's surviving spouse":"veteran"} who needs help with daily activities, under the $${VA_NETWORTH.toLocaleString()} net-worth limit. VA pays the gap between income and ~${money(mapr)}/yr; after counting income, that's roughly ${money(est)}/yr — more if care costs are high (they reduce countable income). The VA looks for help from another person with things like bathing, dressing, eating or staying safe at home; help with only cooking or pills may not be enough.${A.veteran==="spouse"?" The surviving spouse must not have remarried.":""}`; }
     else { st="maybe"; why=`Income is above the ~${money(mapr)}/yr pension limit, BUT paid care costs (home aides, assisted living) are deducted from income — with significant care bills this can still pay. Needs net worth under $${VA_NETWORTH.toLocaleString()}.`; }
     out.push({id:"aanda",name:"VA Aid & Attendance Pension",status:st,val:(st==="likely")?est:0,
       valTxt: st==="no"?"—":(est>0?`~${money(est)}/yr (max ${money(mapr)})`:`up to ${money(mapr)}/yr`),
@@ -1785,7 +1808,7 @@ function programs(){
     let s = homeInc<=lim135 ? "likely" : (homeInc<=snapLim ? "maybe" : "no");
     if(s==="no") return; // don't clutter for clearly-ineligible
     out.push({id:"lifeline",name:"Lifeline Phone/Internet Discount",status:s,val:111,valTxt:"up to $9.25/mo off",
-      why:(s==="likely"?"Income looks within Lifeline's ~135% FPL limit":"You likely qualify *through* a benefit program (SNAP/MassHealth/SSI auto-qualify)")+" — a monthly federal discount (up to $9.25) on a phone or home-internet bill. Commonly missed.",
+      why:(s==="likely"?"Income looks within Lifeline's ~135% FPL limit":"You likely qualify through a benefit program (SNAP/MassHealth/SSI auto-qualify)")+" — a monthly federal discount (up to $9.25) on a phone or home-internet bill. Commonly missed.",
       form:"Apply via the Lifeline National Verifier, or through a participating phone/internet carrier.",forml:"https://www.lifelinesupport.org/",
       docs:["Proof of income OR proof of SNAP/MassHealth/SSI enrollment","ID"],
       where:"Easiest path: once SNAP/MassHealth is approved, the carrier can enroll you automatically. One discount per household."});
@@ -1798,6 +1821,7 @@ function programs(){
     const cap = hh===2 ? 3000 : 2000;
     const other=!citizenOK(), gc=A.citizen==="qualified", mc=A.medicare==="yes", over=assetsKnown && assets>cap;
     if(!assetsKnown || assets <= cap+1000){
+      if(msp1) msp1.where+=" If they send in the MassHealth senior application (SACA-2) for full MassHealth, it checks this program too, so they don't need both forms.";
       out.push({id:"mhcommunity",name:other?"MassHealth for people 65+ (type depends on immigration status)":"MassHealth Standard (full health coverage)",
         status: assetsKnown&&!over&&!other&&!gc?"likely":"maybe",val:0,valTxt:other?"depends on immigration status":(mc?"full coverage + Medicare costs":"full health coverage"),
         why:`With income under the poverty line (~${money(fplFor(hh))}/yr for ${hh===2?"a couple":"one person"}) and savings under $${cap.toLocaleString()}${assetsKnown?"":" (confirm savings)"}, a person 65+ can get `
@@ -1810,6 +1834,27 @@ function programs(){
         form:"MassHealth senior application (SACA-2) — this site can pre-fill it.",forml:"https://www.mass.gov/info-details/masshealth-coverage-types-for-individuals-and-families-including-people-with-disabilities",
         docs:["Proof of income","Bank statements",mc?"Medicare card":"Any current health insurance card","ID and citizenship/immigration papers"],
         where:"Mail or fax the SACA-2 to MassHealth (the mailing page lists the address), or get free help from a SHINE counselor at 1-800-243-4636."});
+    }
+  }
+
+  // 20a-2. Under 65 and already on Medicare (added 2026-12-24; found by an outside check: health6064 stops at Medicare, so these people got
+  // no MassHealth card at all). 130 CMR 505.002(E): disabled adults 21-64 at or under 133% of poverty get Standard, no savings limit, and
+  // 505.002(O): MassHealth pays their Part B premium. mass.gov coverage types page: "For disabled adults who also get Medicare Part B,
+  // MassHealth will pay the Medicare premium and, if applicable, the coinsurance and deductibles." Above 133%: CommonHealth, 505.004(B)-(C):
+  // work 40 hours a month, or meet a one-time deductible.
+  if(A.adl!=="yes" || !disabled){
+    const f=fplFor(hh), std=inc<=1.33*f, other=!citizenOK(), gc=A.citizen==="qualified";
+    if(age>=21 && age<65 && A.medicare==="yes" && A.healthCov!=="masshealth" && !alreadyList().includes("masshealth") && (std || disabled)){
+      out.push({id:"mhcommunity",name:other?"MassHealth on top of Medicare (type depends on immigration status)":std?"MassHealth Standard (on top of Medicare)":"MassHealth CommonHealth (on top of Medicare)",
+        status:std&&disabled&&!other&&!gc?"likely":"maybe",val:0,valTxt:other?"depends on immigration status":"extra coverage + Medicare costs",
+        why:"Having Medicare doesn't rule out MassHealth. "
+          +(other?"Which kind they can get depends on immigration status. Since October 1, 2026, adults with a disability who are refugees, asylees, parolees or in a similar status usually get MassHealth Family Assistance instead of full MassHealth. One application checks all of the types."
+           :std?`Adults under 65 with a disability and income at or under ~${money(1.33*f)}/yr for ${hh===2?"a couple":"one person"} can get MassHealth Standard, whatever their savings. It pays the Medicare Part B premium, helps with Medicare's deductibles and coinsurance, and adds coverage Medicare lacks, like dental and eyeglasses.`
+              :`Income is over the ~${money(1.33*f)}/yr line for MassHealth Standard, but CommonHealth covers adults under 65 with a disability at higher incomes, whatever their savings. People who work at least 40 hours a month can get it directly. Others first have to meet a one-time deductible with medical bills. There can be a monthly premium based on income.`)
+          +(gc?" With a green card, full MassHealth usually starts after 5 years as a permanent resident.":""),
+        form:"The Massachusetts health coverage application (ACA-3).",forml:"https://www.mass.gov/lists/applications-to-become-a-masshealth-member",
+        docs:["Proof of income","Medicare card","Social Security disability letter","ID and citizenship/immigration papers"],
+        where:"MassHealth customer service: (800) 841-2900. A SHINE counselor (1-800-243-4636) can help for free; they help people of any age who have Medicare."});
     }
   }
 
@@ -2345,6 +2390,7 @@ function results(){
   if(!statFinished){ statFinished=true; stat("finish",{qn:furthestN, qt:visible().length}); }
   document.getElementById("bar").style.width="100%";
   document.getElementById("privacy").style.display="none";
+  DRAWN_EARLY = (!TOWNS && !TOWNS_FAILED) || !HUD;
   const ps=programs();
   const rank={likely:0,maybe:1,have:2,refer:3,no:4};
   ps.sort((a,b)=> (rank[a.status]-rank[b.status]) || (b.val-a.val));
@@ -2545,11 +2591,13 @@ const NO_REMEMBER=(()=>{ try{ return !!(window.BFEngineOptions && window.BFEngin
 function remembering(){ if(NO_REMEMBER) return false; try{ return localStorage.getItem("bf_remember")!=="0"; }catch(e){ return false; } }
 function saveProgress(){ if(!remembering()) return; try{ localStorage.setItem(SAVE_KEY, JSON.stringify({A, i, PK, ts:Date.now()})); }catch(e){} }
 function forgetProgress(){ if(NO_REMEMBER) return; try{ localStorage.removeItem(SAVE_KEY); }catch(e){} }
-let RESTORED=false;
+let RESTORED=false, EXPIRED=false;
 (function(){ if(NO_REMEMBER) return; try{ localStorage.setItem("bf_probe","1"); localStorage.removeItem("bf_probe"); }
   catch(e){ const b=document.getElementById("rememberBox"); if(b){ b.checked=false; b.disabled=true; if(b.nextSibling) b.nextSibling.textContent=" This browser won't let us save answers here, so please finish in one sitting."; } } })();
 (function(){ try{ const sv=JSON.parse(localStorage.getItem(SAVE_KEY)||"null");
-  if(sv && sv.A && Object.keys(sv.A).length && remembering() && (Date.now()-(sv.ts||0)) < 1000*60*60*24*120){
+  const mine = sv && sv.A && Object.keys(sv.A).length && remembering(), fresh = mine && (Date.now()-(sv.ts||0)) < 1000*60*60*24*120;
+  EXPIRED = !!mine && !fresh;
+  if(fresh){
     A=sv.A; if(typeof A.town==="string") A.town=plainText(A.town); i=Math.max(0, sv.i||0); if(sv.PK) PK=Object.assign(PK, sv.PK); RESTORED=true; }
 }catch(e){} })();
 function startFresh(){ try{ document.dispatchEvent(new CustomEvent("bfengine:fresh")); }catch(e){} forgetProgress(); A={}; i=0; Object.keys(PK).forEach(k=>PK[k]=""); RESTORED=false; editMode=false; render(); window.scrollTo(0,0); }
@@ -2569,6 +2617,7 @@ window.BFEngine = Object.freeze({
   get ssiYear(){ return SSI_YEAR; },
   startFresh: () => startFresh(),                     // also fires a "bfengine:fresh" event, from the button too
   phoneHours: () => PHONE_HOURS,
+  ready: DATA_READY,                                   // settles once the town data is in: programs() can differ before that
   get noRemember(){ return NO_REMEMBER; },             // true only when the app's hidden frame asked for it
   setSaver(fn){ SAVER = typeof fn === "function" ? fn : null; }   // fn(blob, name); return false to download as usual
 });
